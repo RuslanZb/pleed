@@ -11,12 +11,13 @@ import string
 import sys
 import threading
 import time
+import tomllib
 
 import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
-from pleed import browsers, cli, config, engines, paths, secrets, wizard, wizard_base
+from pleed import browsers, cli, config, engines, paths, secrets, wizard, wizard_base, wizard_system
 from pleed.doctor import Check
 from pleed.install_method import InstallPlan
 from pleed.wizard import EngineStatus, Existing, Machine, Options, SetupError
@@ -93,6 +94,8 @@ class FakeSystem:
         self.now = 1000.0
         self.service_state = "not_installed"
         self.logged: list[str] = []
+        self.screen = True  # whether the settings page can open in a browser here
+        self.settings_opened = 0
 
     # machine and install state
     def machine(self) -> Machine:
@@ -268,6 +271,12 @@ class FakeSystem:
                 "run `pleed pair`",
             ),
         ]
+
+    def open_settings(self) -> bool:
+        if not self.screen:
+            return False
+        self.settings_opened += 1
+        return True
 
     def log(self, message: str) -> None:
         self.logged.append(message)
@@ -824,8 +833,12 @@ def test_setup_help_documents_the_flags():
         "--no-extension",
         "--calendar-url-stdin",
         "--yes",
+        "--custom",
     ):
         assert flag in result.output
+    flat = " ".join(result.output.split())
+    assert "ten-step wizard" in flat  # what --custom is for
+    assert "settings page" in flat  # where a plain `pleed setup` leaves the choices
 
 
 # ---- strings ---------------------------------------------------------------------------------
@@ -922,7 +935,8 @@ def test_settings_file_alone_recommends_going_through_the_steps():
     ui, console = make_ui(remaining)
     wizard.run(system, ui, Options(lang="en"))
     out = console.export_text()
-    assert re.search(r"› 2\. Go through every step\s+★", out), out
+    assert re.search(r"2\. Go through every step\s+★", out), out
+    assert "Type a number [2]" in out
 
 
 def test_keep_mode_asks_which_browser_when_none_is_paired():
@@ -1105,8 +1119,9 @@ def test_failed_engine_install_offers_the_next_engine():
     assert remaining == []
     assert "error: network unreachable" in out
     assert "uv tool install --force 'pleed[mlx]'" in out  # the fix names the exact command
-    assert re.search(r"› 2\. Answer differently", out)  # trying the same install again cannot help
-    assert re.search(r"› 2\. faster-whisper", out)
+    assert "2. Answer differently  ★" in out  # trying the same install again cannot help
+    assert re.search(r"What now\?\n(?:[^\n]*\n){3}\s*Type a number \[2\]", out)
+    assert re.search(r"Engine\n(?:[^\n]*\n){1,14}?\s*Type a number \[2\]", out)  # faster-whisper next
     assert config.load().transcription.options["faster-whisper"]["model"] == "medium"
 
 
@@ -1503,3 +1518,249 @@ def test_run_install_stops_the_installer_when_the_handler_says_stop():
 
     with pytest.raises(KeyboardInterrupt):
         RealSystem().run_install(_printing_plan(100), emit, lambda count: True)
+
+
+# ---- express setup (plain `pleed setup`) ------------------------------------------------------
+
+
+class PromptLog(RichUI):
+    """The real renderer, noting every question with the section (step header) it was asked in."""
+
+    def __init__(self, console: Console, script: list[str]) -> None:
+        super().__init__(console, script=script)
+        self.section = ""
+        self.prompts: list[tuple[str, str]] = []
+
+    def header(self, counter: str, title: str) -> None:
+        self.section = title
+        super().header(counter, title)
+
+    def _read(self, prompt: str, *, secret: bool = False) -> str:
+        self.prompts.append((self.section, prompt))
+        return super()._read(prompt, secret=secret)
+
+
+def express(
+    system: FakeSystem, script: list[str], **opts
+) -> tuple[int, str, list[str], list[tuple[str, str]]]:
+    remaining = list(script)
+    console = Console(
+        file=io.StringIO(), width=80, record=True, color_system=None, force_terminal=False, emoji=False
+    )
+    ui = PromptLog(console, remaining)
+    code = wizard.run(system, ui, Options(**{"lang": "en", "express": True, **opts}))
+    return code, console.export_text(), remaining, ui.prompts
+
+
+PAIRING = ["", ""]  # browsers: the marked one; the extension shows: Enter
+
+
+def test_express_asks_nothing_before_the_browser_extension():
+    system = FakeSystem()
+    code, out, remaining, prompts = express(system, PAIRING)
+    assert code == 0, out
+    assert remaining == []
+    assert [section for section, _ in prompts] == ["Browser extension", "Browser extension"]
+    settings = config.load()
+    assert settings.transcription.engines == ["auto"]
+    assert settings.transcription.options == {
+        "mlx-whisper": {"model": "mlx-community/whisper-large-v3-turbo"}
+    }
+    assert settings.general.language == "auto"
+    assert settings.general.own_name == ""  # the name the call page shows
+    assert sorted(o.type for o in settings.outputs) == ["json", "markdown"]
+    assert {o.dir for o in settings.outputs} == {str(paths.default_output_dir())}
+    assert all(p.start == "ask" and p.enabled for p in settings.platforms.values())
+    assert settings.calendars == []
+    assert system.prepared == [("mlx-whisper", {"model": "mlx-community/whisper-large-v3-turbo"})]
+    assert system.service_installs == 1
+    assert system.opened == ["zen"] and system.paired == 1
+    assert system.doctor_runs == 1
+    flat = " ".join(out.split())
+    assert "whisper-large-v3-turbo (1.6 GB)" in flat  # what downloads and how big, before it does
+    assert "Step 6/6" in out and "Step 7/" not in out
+    assert "Download whisper-large-v3-turbo now" not in out
+    assert "settings page" in flat
+    assert system.settings_opened == 1
+    assert wizard.read_progress()["finished"] is True
+
+
+def test_express_checks_the_system_in_one_line_and_details_only_problems():
+    _, out, _, _ = express(FakeSystem(), PAIRING)
+    section = out.split("System check", 1)[1].split("Transcription", 1)[0]
+    assert len([line for line in section.splitlines() if "✓" in line]) == 1
+    assert "macOS 26.1" in section and "Python" not in section
+    low = Machine("macOS", "26.1", "arm64", "darwin-arm64", "3.12.8", 32 * 1024**3, False, 2 * 1024**3)
+    _, out, _, _ = express(FakeSystem(low), PAIRING)
+    section = out.split("System check", 1)[1].split("Transcription", 1)[0]
+    assert "only 2 GB free on disk" in section
+    assert "Python 3.12.8" in section  # a problem: the full details
+
+
+def test_express_skips_the_download_of_a_model_already_there():
+    system = FakeSystem()
+    system.engines["mlx-whisper"] = EngineStatus(True, "", True)
+    code, out, _, prompts = express(system, PAIRING)
+    assert code == 0, out
+    assert system.prepared == []
+    assert "whisper-large-v3-turbo is already downloaded" in out
+    assert len(prompts) == 2
+
+
+def custom_settings() -> None:
+    settings = config.load()
+    settings.general.own_name = "Kept Name"
+    settings.general.language = "ru"
+    settings.transcription.engines = ["faster-whisper", "openai"]
+    settings.transcription.options = {"faster-whisper": {"model": "medium", "device": "cpu"}}
+    settings.outputs = [config.OutputSettings(type="srt", dir="~/notes/calls", filename="{title} {date}")]
+    settings.platforms["meet"].start = "always"
+    settings.platforms["zoom"].enabled = False
+    settings.platforms["discord"].start = "manual"
+    settings.hooks.webhook_url = "https://hooks.example.test/x"
+    settings.calendars = [config.CalendarSettings(id="work", label="Work")]
+    config.save(settings)
+    config.path().write_text(config.path().read_text() + '\n[extra]\nfuture_key = "kept"\n')
+
+
+@pytest.mark.parametrize("progress", ["finished", "unfinished", "none"])
+def test_express_rerun_keeps_a_customised_config_byte_for_byte(progress):
+    custom_settings()
+    before = config.path().read_bytes()
+    if progress == "finished":
+        wizard.write_progress({"completed": list(wizard.STEPS), "finished": True})
+    elif progress == "unfinished":
+        wizard.write_progress({"completed": list(wizard.STEPS[:5]), "finished": False})
+    system = FakeSystem()
+    system.engines["faster-whisper"] = EngineStatus(True, "", True)
+    system.service_state = "running"
+    system.paired = 1
+    code, out, remaining, prompts = express(system, [])
+    assert code == 0, out
+    assert prompts == []  # a browser is paired: nothing to ask at all
+    assert config.path().read_bytes() == before
+    assert system.prepared == []
+    assert system.service_installs == 1  # repaired: re-registered with this version
+    assert system.opened == []
+    flat = " ".join(out.split())
+    assert "pleed pair" in flat  # how to link another browser
+    assert system.settings_opened == 1
+
+
+def test_express_on_a_partial_config_fills_only_what_is_missing():
+    config.path().parent.mkdir(parents=True, exist_ok=True)
+    config.path().write_text(
+        '[general]\nown_name = "Kept Name"\n\n'
+        '[platforms.zoom]\nstart = "always"\n\n'
+        '[transcription]\nengines = ["faster-whisper"]\n'
+    )
+    system = FakeSystem()
+    code, out, _, prompts = express(system, PAIRING)
+    assert code == 0, out
+    assert len(prompts) == 2
+    raw = tomllib.loads(config.path().read_text())
+    assert raw["general"]["own_name"] == "Kept Name"
+    assert raw["general"]["language"] == "auto"
+    assert raw["platforms"]["zoom"]["start"] == "always"
+    assert raw["platforms"]["meet"]["start"] == "ask"
+    assert raw["transcription"]["engines"] == ["faster-whisper"]
+    assert raw["transcription"]["options"] == {"faster-whisper": {"model": "medium"}}  # was missing
+    assert sorted(o["type"] for o in raw["outputs"]) == ["json", "markdown"]
+
+
+def test_express_opens_the_settings_page_only_when_it_can():
+    system = FakeSystem()
+    run(system, [], interactive=False, service=False, extension=False)
+    assert system.settings_opened == 0  # non-interactive: never
+    system = FakeSystem()
+    code, out, _ = run(system, HAPPY)
+    assert code == 0, out
+    assert system.settings_opened == 0  # --custom: as before
+    system = FakeSystem()
+    system.screen = False  # over SSH, no display
+    code, out, _, _ = express(system, PAIRING)
+    assert code == 0, out
+    assert system.settings_opened == 0
+    assert "pleed settings" in out
+    system = FakeSystem()
+    code, out, _, _ = express(system, [], service=False, extension=False)
+    assert system.settings_opened == 0  # no daemon: the page would not load
+    assert "pleed settings" in out
+
+
+def test_express_keeps_the_recovery_menu_when_a_step_fails():
+    system = FakeSystem()
+    system.prepare_failures = [OSError("connection reset by peer")]
+    code, out, remaining, prompts = express(system, ["", *PAIRING])  # the failure menu: Enter = try again
+    assert code == 0, out
+    assert remaining == []
+    assert prompts[0][0] == "Transcription"
+    assert "Type a number [1]" in out
+    assert len(system.prepared) == 1
+
+
+def test_express_speaks_russian():
+    code, out, _, _ = express(FakeSystem(), PAIRING, lang="ru")
+    assert code == 0, out
+    assert "Шаг 1/6" in out and "Step " not in out
+    assert "страниц" in out  # the settings page line
+
+
+def test_menus_say_type_a_number_and_show_no_cursor():
+    system = FakeSystem()
+    _, out, _ = run(system, HAPPY)
+    assert "Type a number [1]" in out
+    assert not re.search(r"^\s*[›>]\s*\d+\.", out, re.MULTILINE)
+    _, out, _ = run(FakeSystem(), HAPPY[:3], lang="ru")
+    assert "Введите номер [1]" in out
+
+
+def test_setup_cli_runs_express_by_default_and_the_full_wizard_with_custom(monkeypatch):
+    express_system = FakeSystem()
+    monkeypatch.setattr(cli, "_wizard_system", lambda: express_system)
+    result = CliRunner().invoke(cli.app, ["setup", "--lang", "en"], input="\n\n")
+    assert result.exit_code == 0, result.output
+    assert "Step 6/6" in result.output
+    assert express_system.paired == 1 and express_system.settings_opened == 1
+
+    wizard_base._progress_path().unlink()
+    config.path().unlink()
+    custom_system = FakeSystem()
+    monkeypatch.setattr(cli, "_wizard_system", lambda: custom_system)
+    result = CliRunner().invoke(cli.app, ["setup", "--custom", "--lang", "en"], input="\n" * 20)
+    assert result.exit_code == 0, result.output
+    assert "Step 10/10" in result.output
+    assert "Type a number" in result.output
+    assert custom_system.settings_opened == 0
+
+    result = CliRunner().invoke(cli.app, ["setup", "--custom", "--non-interactive"])
+    assert result.exit_code != 0
+    assert "--custom" in result.output
+
+
+@pytest.mark.parametrize(
+    ("env", "platform_name", "shown"),
+    [
+        ({}, "darwin", True),
+        ({"SSH_CONNECTION": "10.0.0.2 51000 10.0.0.1 22"}, "darwin", False),
+        ({"SSH_TTY": "/dev/ttys003"}, "darwin", False),
+        ({}, "win32", True),
+        ({}, "linux", False),
+        ({"DISPLAY": ":0"}, "linux", True),
+        ({"WAYLAND_DISPLAY": "wayland-0"}, "linux", True),
+        ({"DISPLAY": ":0", "SSH_CONNECTION": "x"}, "linux", False),
+    ],
+)
+def test_settings_page_opens_only_on_a_screen(env, platform_name, shown):
+    assert wizard_system.has_display(env, platform_name) is shown
+
+
+def test_real_system_opens_the_settings_page_like_pleed_settings(monkeypatch):
+    opened: list[str] = []
+    monkeypatch.setattr(wizard_system.webbrowser, "open", lambda url: opened.append(url) or True)
+    monkeypatch.setattr(wizard_system, "has_display", lambda: True)
+    assert wizard_system.RealSystem().open_settings() is True
+    assert len(opened) == 1 and re.fullmatch(r"http://127\.0\.0\.1:47811/ui/#token=\S+", opened[0])
+    monkeypatch.setattr(wizard_system, "has_display", lambda: False)
+    assert wizard_system.RealSystem().open_settings() is False
+    assert len(opened) == 1

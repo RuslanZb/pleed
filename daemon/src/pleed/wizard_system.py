@@ -15,7 +15,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+import webbrowser
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,19 @@ EXE = [sys.executable, "-m", "pleed"]
 DAEMON_WAIT_S = 15.0
 SETUP_LOG = "setup.log"
 SILENCE = np.zeros(16_000, dtype=np.float32)  # one second: the smallest real request to a cloud engine
+
+
+def has_display(env: Mapping[str, str] | None = None, platform_name: str | None = None) -> bool:
+    """Whether a browser opened from here shows on a screen the person sees: not over SSH, and on
+    Linux and the BSDs only with an X11 or Wayland display (else ``webbrowser`` falls back to a text
+    browser inside the terminal)."""
+    env = os.environ if env is None else env
+    platform_name = sys.platform if platform_name is None else platform_name
+    if env.get("SSH_CONNECTION") or env.get("SSH_TTY"):
+        return False
+    if platform_name == "darwin" or platform_name.startswith(("win", "cygwin")):
+        return True
+    return bool(env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"))
 
 
 def _ram_bytes() -> int | None:
@@ -370,6 +384,16 @@ class RealSystem:
 
     def doctor(self, lang: str = "en") -> list[doctor.Check]:
         return doctor.run(lang)
+
+    def open_settings(self) -> bool:
+        """The settings page in the default browser, as `pleed settings` opens it; False when there is
+        no screen here (a browser could only open in the terminal, or on someone else's desktop)."""
+        if not has_display():
+            return False
+        try:
+            return bool(webbrowser.open(client.settings_url()))
+        except webbrowser.Error:
+            return False
 
     def cancel_download(self) -> None:
         _hf.cancel()

@@ -302,6 +302,37 @@ _EN: dict[str, str] = {
     "paused.resume": "Run `pleed setup` to continue: your settings are kept.",
     "quit.body": "Setup stopped: the settings file must be fixed first.",
     "quit.fix": "fix the file, then run `pleed setup` again",
+    # express setup and menus
+    "menu.type_number": "Type a number",
+    "express.settings_title": "Settings",
+    "express.settings_lead": (
+        "No questions here: what you set before stays, the rest takes the default. The settings page "
+        "changes any of it."
+    ),
+    "express.what": (
+        "Setup picks the recommended settings, downloads the speech model and starts pleed in the "
+        "background. The one thing it needs from you: load the browser extension and type the pairing"
+        " code it shows."
+    ),
+    "express.later": (
+        "Engine, language, your name, folders, formats, recording and calendar are changed on the "
+        "settings page, which opens at the end. `pleed setup --custom` asks about each of them here "
+        "instead."
+    ),
+    "system.gpu_none_short": "speech on the processor",
+    "system.ready": "This computer is ready: {os}, {gpu}, {gb} GB free",
+    "system.express_keep": (
+        "Your settings stay as they are; setup only fills in what is missing and repairs the rest."
+    ),
+    "transcription.model_present": "{model} is already downloaded",
+    "transcription.download_express": "downloading {model} ({size})",
+    "summary.pair_more": "To link another browser:",
+    "summary.settings_page": (
+        "Engine and model, language, your name, folders, formats, recording per platform and "
+        "calendar: change them on the settings page."
+    ),
+    "summary.settings_opened": "it is open in your browser now; later: `pleed settings`",
+    "summary.settings_open": "open it with `pleed settings`",
 }
 
 _RU: dict[str, str] = {
@@ -588,6 +619,35 @@ _RU: dict[str, str] = {
     "paused.resume": "Запустите `pleed setup`, чтобы продолжить: настройки сохранятся.",
     "quit.body": "Настройка остановлена: сначала нужно исправить файл настроек.",
     "quit.fix": "исправьте файл и снова запустите `pleed setup`",
+    "menu.type_number": "Введите номер",
+    "express.settings_title": "Настройки",
+    "express.settings_lead": (
+        "Без вопросов: то, что вы уже настроили, остаётся, остальное по умолчанию. Всё это меняется на "
+        "странице настроек."
+    ),
+    "express.what": (
+        "Настройка выберет рекомендуемые параметры, скачает модель распознавания и запустит pleed в "
+        "фоне. От вас нужно одно: добавить расширение в браузер и ввести код подключения, который оно"
+        " покажет."
+    ),
+    "express.later": (
+        "Движок, язык, ваше имя, папки, форматы, запись и календарь меняются на странице настроек: "
+        "она откроется в конце. `pleed setup --custom` спросит обо всём этом здесь."
+    ),
+    "system.gpu_none_short": "распознавание на процессоре",
+    "system.ready": "Компьютер готов: {os}, {gpu}, свободно {gb} ГБ",
+    "system.express_keep": (
+        "Ваши настройки остаются как есть; настройка только дополнит недостающее и починит остальное."
+    ),
+    "transcription.model_present": "{model} уже скачана",
+    "transcription.download_express": "скачиваю {model} ({size})",
+    "summary.pair_more": "Подключить ещё один браузер:",
+    "summary.settings_page": (
+        "Движок и модель, язык, ваше имя, папки, форматы, запись по платформам и календарь меняются "
+        "на странице настроек."
+    ),
+    "summary.settings_opened": "она открыта в браузере; потом: `pleed settings`",
+    "summary.settings_open": "откройте её командой `pleed settings`",
 }
 
 TEXT: dict[str, dict[str, str]] = {"en": _EN, "ru": _RU}
