@@ -18,9 +18,9 @@ pleed turns your browser calls into transcripts where every line is under the ri
 | Call platform | Chromium family (Chrome 116+, Edge, Brave, Arc, Vivaldi, Opera, Yandex Browser) | Firefox family (Firefox 128+, Zen, LibreWolf, Floorp) |
 |---|---|---|
 | Google Meet | Works: tested live in Chrome on 2026-12-04 ([an early-end bug found there is fixed](docs/troubleshooting.md#chrome-a-call-was-marked-as-ended-while-it-went-on-fixed), not yet re-tested live) | Works: tested live in Zen on 2026-12-04. With Meet in a language other than English or Russian, Zen's transcript can come up to 15 minutes late ([why](docs/troubleshooting.md#the-transcript-comes-15-minutes-after-a-call-in-zen)) |
-| Yandex Telemost | Built; not yet tested live ([limits](#platform-limits)) | Works: tested live in Zen on 2026-12-04. Speakers attributed right; leaving and rejoining the call gives one transcript ([limits](#platform-limits)) |
+| Yandex Telemost | Built; not yet tested live ([limits](#platform-limits)) | Works: tested live in Zen on 2026-12-04. 16 of 16 guest phrases under the right speaker; leaving and rejoining, or reloading the page, gives one transcript ([limits](#platform-limits)) |
 | Discord (web) | Built; not yet tested live ([limits](#platform-limits)) | Works: tested live in Zen on 2026-12-04. A track per person, speakers attributed right; leaving and rejoining gives one transcript ([limits](#platform-limits); needs Firefox 142+) |
-| Zoom (web client) | Works: tested live in Chrome on 2026-12-04, in the mixed-recording mode (one recording cut by Zoom's active-speaker signal: approximate, [limits](#platform-limits)) | Records: tested live in Zen on 2026-12-04, in the same mixed-recording mode (approximate, [limits](#platform-limits)) |
+| Zoom (web client) | Works: tested live in Chrome on 2026-12-04, in the mixed-recording mode (one recording cut by Zoom's active-speaker signal: approximate, [limits](#platform-limits)). Every guest phrase went to one consistent speaker; the ends of turns after a pause went to `Unattributed`, a timing bug fixed since and not yet re-tested live | Records: tested live in Zen on 2026-12-04, in the same mixed-recording mode, with the speaker attributed; not graded ([limits](#platform-limits)) |
 
 | Operating system | Status |
 |---|---|
