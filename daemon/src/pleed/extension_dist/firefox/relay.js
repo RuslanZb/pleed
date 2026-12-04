@@ -207,13 +207,14 @@
   var RING = "0 0 0 3px rgba(99,102,241,0.35)";
   var RESTING_SHADOW = `0 18px 48px rgba(0,0,0,0.5), ${RING}`;
   var SLIDE_MS = 220;
-  function prefersReducedMotion(doc) {
+  function mediaMatches(doc, query) {
     try {
-      return doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+      return doc.defaultView?.matchMedia?.(query).matches === true;
     } catch {
       return false;
     }
   }
+  var prefersReducedMotion = (doc) => mediaMatches(doc, "(prefers-reduced-motion: reduce)");
   function animateIn(doc, host, box) {
     if (prefersReducedMotion(doc)) return;
     if (typeof host.animate !== "function") return;
@@ -258,6 +259,7 @@
     const { doc } = options;
     const root = host.attachShadow({ mode: "closed" });
     const motion = !prefersReducedMotion(doc);
+    const forced = mediaMatches(doc, "(forced-colors: active)");
     const box = styled(doc, "div", {
       boxSizing: "border-box",
       width: "100%",
@@ -356,6 +358,15 @@
       background: "rgba(255,255,255,0.22)",
       transition: motion ? "background 0.2s" : ""
     });
+    if (forced) {
+      track.style.setProperty("forced-color-adjust", "none");
+      knob.style.setProperty("forced-color-adjust", "none");
+      track.style.border = "2px solid CanvasText";
+      track.style.boxSizing = "border-box";
+      knob.style.top = "1px";
+      knob.style.left = "1px";
+      knob.style.boxShadow = "";
+    }
     track.append(knob);
     const alwaysRow = styled(doc, "label", {
       position: "relative",
@@ -381,13 +392,21 @@
     const paint = () => {
       const on = alwaysBox.checked;
       alwaysBox.setAttribute("aria-checked", String(on));
-      track.style.background = on ? INDIGO : "rgba(255,255,255,0.22)";
+      const ring = focused && !usingPointer;
+      if (forced) {
+        track.style.background = on ? "Highlight" : "Canvas";
+        knob.style.background = on ? "HighlightText" : "CanvasText";
+        track.style.outline = ring ? "2px solid Highlight" : "";
+        track.style.outlineOffset = "2px";
+      } else {
+        track.style.background = on ? INDIGO : "rgba(255,255,255,0.22)";
+        track.style.boxShadow = ring ? `0 0 0 2px #16161c, 0 0 0 4px ${BRAND}` : "";
+      }
       knob.style.transform = on ? "translateX(14px)" : "translateX(0px)";
-      track.style.boxShadow = focused && !usingPointer ? `0 0 0 2px #16161c, 0 0 0 4px ${BRAND}` : "";
     };
     alwaysBox.addEventListener("change", paint);
     alwaysBox.addEventListener("focus", () => (focused = true, paint()));
-    alwaysBox.addEventListener("blur", () => (focused = false, paint()));
+    alwaysBox.addEventListener("blur", () => (focused = false, usingPointer = false, paint()));
     paint();
     box.append(heading, separator, alwaysRow, hint);
     root.addEventListener("pointerdown", () => (usingPointer = true, paint()), true);
@@ -519,7 +538,7 @@
           return session.why === "disabled" ? "disabled" : session.why === "excluded" ? "excluded" : "idle";
       }
     }
-    /** Popup «Record this call»: the same as «Yes» on the banner. */
+    /** Popup «Record this call»: the same as «Record» on the banner. */
     recordStart() {
       const session = this.session;
       if (!session) return false;

@@ -145,8 +145,13 @@ describe("consent banner", () => {
       const { banner, checkbox } = show();
       checkbox.focus();
       expect(banner.root.activeElement).toBe(checkbox);
-      space(checkbox, "keydown");
-      space(checkbox, "keyup");
+      const events = (["keydown", "keyup"] as const).map((type) => {
+        const event = new KeyboardEvent(type, { key: " ", code: "Space", bubbles: true, cancelable: true, composed: true });
+        checkbox.dispatchEvent(event);
+        return event;
+      });
+      // the banner must leave Space alone, or a browser would not toggle the switch
+      expect(events.map((e) => e.defaultPrevented)).toEqual([false, false]);
       // jsdom has no native key activation: do what the browser does for a focused checkbox on Space
       if (!checkbox.checked) checkbox.click();
       expect(checkbox.checked).toBe(true);
@@ -164,6 +169,51 @@ describe("consent banner", () => {
       checkbox.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }));
       checkbox.focus();
       expect(track.style.boxShadow).toBe("");
+    });
+
+    it("a mouse press forgotten on blur: a later keyboard Tab-in shows the ring again", () => {
+      const { banner, checkbox } = show();
+      const track = (banner.root.querySelector("[data-knob]") as HTMLElement).parentElement as HTMLElement;
+      checkbox.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }));
+      checkbox.focus();
+      expect(track.style.boxShadow).toBe("");
+      checkbox.blur(); // the user went on to the call chat
+      checkbox.focus(); // Tab back in: its keydown happened on the page, outside the banner
+      expect(track.style.boxShadow).toMatch(/#a5b4fc|rgb\(165, 180, 252\)/);
+    });
+
+    describe("forced colors", () => {
+      const force = () =>
+        Object.defineProperty(window, "matchMedia", {
+          value: (query: string) => ({ matches: query.includes("forced-colors"), media: query }),
+          configurable: true,
+          writable: true,
+        });
+      afterEach(() => delete (window as unknown as Record<string, unknown>).matchMedia);
+
+      it("tells on from off by system colours and a border, and keeps a ring as an outline", () => {
+        force();
+        const { banner, checkbox } = show();
+        const knob = banner.root.querySelector("[data-knob]") as HTMLElement;
+        const track = knob.parentElement as HTMLElement;
+        expect(track.style.border).toMatch(/canvastext/i);
+        expect(track.style.getPropertyValue("forced-color-adjust")).toBe("none");
+        const off = [track.style.background, knob.style.background];
+        checkbox.click();
+        const on = [track.style.background, knob.style.background];
+        expect(on).not.toEqual(off);
+        expect(off).toEqual(["canvas", "canvastext"].map((c) => expect.stringMatching(new RegExp(c, "i"))));
+        checkbox.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true }));
+        checkbox.focus();
+        expect(track.style.outline).toMatch(/highlight/i);
+      });
+
+      it("does not change the normal look", () => {
+        const { banner } = show();
+        const track = (banner.root.querySelector("[data-knob]") as HTMLElement).parentElement as HTMLElement;
+        expect(track.style.border).toBe("");
+        expect(track.style.getPropertyValue("forced-color-adjust")).toBe("");
+      });
     });
 
     it("carries the «change it later» hint as the title and an accessible description, not as a line", () => {

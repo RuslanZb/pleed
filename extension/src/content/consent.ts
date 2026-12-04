@@ -128,13 +128,15 @@ const RING = "0 0 0 3px rgba(99,102,241,0.35)";
 const RESTING_SHADOW = `0 18px 48px rgba(0,0,0,0.5), ${RING}`;
 const SLIDE_MS = 220;
 
-function prefersReducedMotion(doc: Document): boolean {
+function mediaMatches(doc: Document, query: string): boolean {
   try {
-    return doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    return doc.defaultView?.matchMedia?.(query).matches === true;
   } catch {
     return false;
   }
 }
+
+const prefersReducedMotion = (doc: Document) => mediaMatches(doc, "(prefers-reduced-motion: reduce)");
 
 /** A short slide down from above (`host` keeps its centring `translateX(-50%)` in every frame), then
  *  a pulse of the accent ring for about three seconds. Skipped when the user prefers reduced motion
@@ -188,6 +190,10 @@ function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[La
   const { doc } = options;
   const root = host.attachShadow({ mode: "closed" });
   const motion = !prefersReducedMotion(doc);
+  // Forced colors (Windows high contrast) replace author backgrounds, which would make the switch's
+  // on and off look the same. The CSSOM has no `@media (forced-colors)`: read it once and give the
+  // track and knob system colours and a border instead. The normal look is untouched.
+  const forced = mediaMatches(doc, "(forced-colors: active)");
 
   const box = styled(doc, "div", {
     boxSizing: "border-box",
@@ -297,6 +303,15 @@ function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[La
     background: "rgba(255,255,255,0.22)",
     transition: motion ? "background 0.2s" : "",
   });
+  if (forced) {
+    track.style.setProperty("forced-color-adjust", "none");
+    knob.style.setProperty("forced-color-adjust", "none");
+    track.style.border = "2px solid CanvasText";
+    track.style.boxSizing = "border-box";
+    knob.style.top = "1px"; // the border takes 2px of the track's 22
+    knob.style.left = "1px";
+    knob.style.boxShadow = "";
+  }
   track.append(knob);
   const alwaysRow = styled(doc, "label", {
     position: "relative",
@@ -323,13 +338,22 @@ function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[La
   const paint = () => {
     const on = alwaysBox.checked;
     alwaysBox.setAttribute("aria-checked", String(on));
-    track.style.background = on ? INDIGO : "rgba(255,255,255,0.22)";
+    const ring = focused && !usingPointer;
+    if (forced) {
+      track.style.background = on ? "Highlight" : "Canvas";
+      knob.style.background = on ? "HighlightText" : "CanvasText";
+      track.style.outline = ring ? "2px solid Highlight" : "";
+      track.style.outlineOffset = "2px";
+    } else {
+      track.style.background = on ? INDIGO : "rgba(255,255,255,0.22)";
+      track.style.boxShadow = ring ? `0 0 0 2px #16161c, 0 0 0 4px ${BRAND}` : "";
+    }
     knob.style.transform = on ? "translateX(14px)" : "translateX(0px)";
-    track.style.boxShadow = focused && !usingPointer ? `0 0 0 2px #16161c, 0 0 0 4px ${BRAND}` : "";
   };
   alwaysBox.addEventListener("change", paint);
   alwaysBox.addEventListener("focus", () => ((focused = true), paint()));
-  alwaysBox.addEventListener("blur", () => ((focused = false), paint()));
+  // A blur also forgets the mouse: a later Tab back into the banner starts from the keyboard.
+  alwaysBox.addEventListener("blur", () => ((focused = false), (usingPointer = false), paint()));
   paint();
 
   box.append(heading, separator, alwaysRow, hint);
