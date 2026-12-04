@@ -831,8 +831,12 @@ def test_non_interactive_bad_flags_fail_before_changing_anything(fake_cli_system
 
 
 def test_setup_help_documents_the_flags():
-    result = CliRunner().invoke(cli.app, ["setup", "--help"], env={"COLUMNS": "200"})
+    # NO_COLOR/TERM: CI terminals get colour codes that can split an option name in two.
+    result = CliRunner().invoke(
+        cli.app, ["setup", "--help"], env={"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
+    )
     assert result.exit_code == 0
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     for flag in (
         "--non-interactive",
         "--lang",
@@ -846,10 +850,11 @@ def test_setup_help_documents_the_flags():
         "--yes",
         "--custom",
     ):
-        assert flag in result.output
-    flat = " ".join(result.output.split())
-    assert "ten-step wizard" in flat  # what --custom is for
-    assert "settings page" in flat  # where a plain `pleed setup` leaves the choices
+        assert flag in output
+    # wrapped help (CI may ignore COLUMNS) puts the panel's border between two words
+    flat = "".join(re.sub(r"[─-╿]", "", output).split())
+    assert "ten-stepwizard" in flat  # what --custom is for
+    assert "settingspage" in flat  # where a plain `pleed setup` leaves the choices
 
 
 # ---- strings ---------------------------------------------------------------------------------
@@ -1529,6 +1534,46 @@ def test_run_install_stops_the_installer_when_the_handler_says_stop():
 
     with pytest.raises(KeyboardInterrupt):
         RealSystem().run_install(_printing_plan(100), emit, lambda count: True)
+
+
+# ---- CUDA detection ---------------------------------------------------------------------------
+
+
+def _smi(summary, memory="8192"):
+    def run(*args):
+        return memory if args else summary
+
+    return run
+
+
+CUDA_12 = "| NVIDIA-SMI 560.94   Driver Version: 560.94   CUDA Version: 12.6 |"
+CUDA_11 = "| NVIDIA-SMI 451.67   Driver Version: 451.67   CUDA Version: 11.0 |"
+
+
+def test_cuda_is_recommended_only_when_faster_whisper_can_use_it():
+    from pleed.wizard_system import cuda_usable
+
+    def yes(name):
+        return True
+
+    def no(name):
+        return False
+
+    def only_cublas(name):
+        return name.startswith("cublas")
+
+    def older_cudnn_name(name):
+        return name in ("cublas64_12.dll", "cudnn64_9.dll")
+
+    assert cuda_usable(_smi(CUDA_12), windows=False)
+    assert cuda_usable(_smi(CUDA_12), windows=True, dll_loads=yes)
+    assert not cuda_usable(_smi(None), windows=False)  # no nvidia-smi
+    assert not cuda_usable(_smi(CUDA_11), windows=False)  # driver too old for CTranslate2's CUDA 12
+    assert not cuda_usable(_smi(CUDA_12, "2048"), windows=False)  # an MX250: too small for the model
+    assert not cuda_usable(_smi(CUDA_12, ""), windows=False)
+    assert not cuda_usable(_smi(CUDA_12), windows=True, dll_loads=no)  # cuBLAS / cuDNN not installed
+    assert not cuda_usable(_smi(CUDA_12), windows=True, dll_loads=only_cublas)
+    assert cuda_usable(_smi(CUDA_12), windows=True, dll_loads=older_cudnn_name)
 
 
 # ---- express setup (plain `pleed setup`) ------------------------------------------------------

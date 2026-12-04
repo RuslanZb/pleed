@@ -100,7 +100,12 @@ def _node(script: str):
     if node is None:
         pytest.skip("node is not installed")
     out = subprocess.run(
-        [node, "--input-type=module", "-e", script], capture_output=True, text=True, check=True, timeout=30
+        [node, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=30,
     ).stdout
     return json.loads(out)
 
@@ -755,7 +760,7 @@ def _provider_with_path(where: Path):
 def test_settings_name_the_settings_file_with_the_home_folder_as_tilde(store, pairing, auth):
     home = Path.home()
     for where, shown in [
-        (home / ".config" / "pleed" / "config.toml", "~/.config/pleed/config.toml"),
+        (home / ".config" / "pleed" / "config.toml", str(Path("~", ".config", "pleed", "config.toml"))),
         (Path("/etc/pleed/config.toml"), str(Path("/etc/pleed/config.toml"))),
     ]:
         app = create_app(store, _provider_with_path(where), pairing=pairing, chrome_extension_id="")
@@ -1416,3 +1421,21 @@ def test_settings_revision_from_etag_and_calendars_still_known():
         "empty": None,
         "kept": [{"id": "work"}],
     }
+
+
+def test_page_types_do_not_come_from_the_windows_registry():
+    """Windows fills `mimetypes` from the registry, where `.js` is sometimes `text/plain`: Chrome then
+    refuses the page's module scripts and the settings page stays blank."""
+    import mimetypes
+
+    from pleed.server.app import pin_page_types
+
+    mimetypes.add_type("text/plain", ".js")  # what such a registry says
+    mimetypes.add_type("text/plain", ".css")
+    try:
+        pin_page_types()
+        assert mimetypes.guess_type("app.js")[0] == "text/javascript"
+        assert mimetypes.guess_type("style.css")[0] == "text/css"
+        assert mimetypes.guess_type("favicon.svg")[0] == "image/svg+xml"
+    finally:
+        pin_page_types()

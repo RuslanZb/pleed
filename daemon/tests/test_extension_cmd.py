@@ -463,8 +463,8 @@ def test_reveal_and_launch_per_os():
         ["open", "-R", str(folder)],
         f'explorer /select,"{folder}"',
         ["xdg-open", str(folder)],
-        ["open", "-a", "/Apps/Chrome.app"],
-        ["/Apps/Chrome.app"],
+        ["open", "-a", str(chrome.app_path)],
+        [str(chrome.app_path)],
     ]
     assert not extension_install.launch_browser(
         browsers.Browser("arc", "Arc", "chromium", None), system="Darwin", run=run
@@ -531,3 +531,14 @@ def test_refresh_rewrites_every_family_an_earlier_install_left(tmp_path):
 
 def test_refresh_does_nothing_without_an_earlier_install(tmp_path):
     assert extension_install.refresh_installed(bundle=tmp_path, destination=tmp_path / "none") == []
+
+
+def test_the_file_dialog_hint_follows_the_system(tmp_path):
+    chrome = browsers.by_id("chrome")
+    installed = extension_install.Installed("chromium", tmp_path / "chromium", "1.0", None)
+    for system, wanted in (("Darwin", "Cmd+Shift+G"), ("Windows", "Ctrl+L"), ("Linux", "Ctrl+L")):
+        for lang in ("en", "ru"):
+            text = "\n".join(extension_install.steps(chrome, installed, lang, system=system))
+            assert wanted in text, (system, lang)
+    windows = "\n".join(extension_install.steps(chrome, installed, "en", system="Windows"))
+    assert "Cmd" not in windows and "AppData" in windows

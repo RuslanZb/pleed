@@ -32,11 +32,11 @@ Below: each check by id, then problems that are not a check.
 
 ### service_installed
 
-**What it means.** The background service (macOS: the launchd agent `io.github.pleed`, which starts pleed at login) is missing, installed but not running, or the service manager could not be asked.
+**What it means.** The background service (macOS: the launchd agent `io.github.pleed`; Windows: the Task Scheduler task `pleed`; both start pleed at login) is missing, installed but not running, or the service manager could not be asked.
 
 **Cause.** Setup was run with `--no-service` or skipped that step; the service crashed at start (a broken settings file, a missing package); or it was removed.
 
-**Fix.** `pleed setup` (re)installs it. When it is installed but not running, look at the log it names: `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`). On Windows the check says the service is not supported yet; run `pleed serve` instead.
+**Fix.** `pleed setup` (re)installs it. When it is installed but not running, look at the log it names: `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). On Windows the task starts pleed again within 5 minutes if it stopped; `Start-ScheduledTask pleed` starts it at once.
 
 ### port_owner
 
@@ -203,6 +203,16 @@ Zoom decides, per meeting and per person, how the audio reaches the browser, and
 
 GigaAM transcribes Russian only and needs the spoken language set to Russian (`general.language = "ru"`). With `auto` it is skipped and the next engine of the chain is used. It also needs `ffmpeg` on `PATH`. See [engines.md](engines.md#gigaam).
 
+### Windows: uv says "Access is denied" and pleed no longer starts
+
+`uv tool install --force` (or a reinstall of the whole tool) ran while the background service was running: Windows refuses to delete the service's Python, uv stops half way, and `pleed` then says `uv trampoline failed` or is not found. The old daemon may still be running from memory and holds port 47811. End it, then install again and run the setup:
+
+```powershell
+Get-NetTCPConnection -LocalPort 47811 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+```
+
+Then run the install command from [install-windows.md](install-windows.md#1-install-pleed) and `pleed setup`. Settings, keys and recordings are kept. Next time, run `pleed uninstall --keep-data` before installing over an installed pleed; `uv tool upgrade pleed` does not need it.
+
 ### Where are the logs?
 
-The background service writes `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`). `pleed serve` logs to the terminal. Logs never contain API keys, calendar addresses or webhook tokens.
+The background service writes `daemon.log` in the data folder (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). `pleed serve` logs to the terminal. Logs never contain API keys, calendar addresses or webhook tokens.

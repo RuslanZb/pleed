@@ -9,7 +9,6 @@ browser profile: loading the extension is the user's step, and ``steps`` lists i
 
 from __future__ import annotations
 
-import os
 import shlex
 import shutil
 import subprocess
@@ -19,7 +18,8 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from pleed import paths
+from pleed import _fs, paths
+from pleed import browsers as _browsers
 from pleed import reveal as reveal_cmd
 from pleed.browsers import Browser, Family
 
@@ -122,7 +122,7 @@ def _target(family: Family) -> str:
     return "chrome" if family == "chromium" else "firefox"
 
 
-_rename = os.replace  # replaced in tests to force a failing step
+_rename = _fs.replace  # replaced in tests to force a failing step
 
 
 def install_failed_message(error: Exception, lang: str) -> str:
@@ -178,7 +178,7 @@ def install(
         raise
     shutil.rmtree(old, ignore_errors=True)  # best effort: a leftover is cleaned by the next run
     version_file = bundle / "VERSION"
-    version = version_file.read_text().strip() if version_file.is_file() else "unknown"
+    version = version_file.read_text(encoding="utf-8").strip() if version_file.is_file() else "unknown"
     xpi: Path | None = None
     xpi_error: str | None = None
     if make_xpi and family == "firefox":
@@ -267,8 +267,7 @@ _TEXT = {
         "chromium": [
             "Open {url} in {name}: paste it into the address bar.",
             "Turn on «Developer mode» (the switch on that page).",
-            "Press «Load unpacked» and choose this folder:\n   {folder}\n"
-            "   On a Mac the folder is hidden in the dialog: press Cmd+Shift+G and paste the path.",
+            "Press «Load unpacked» and choose this folder:\n   {folder}\n   {dialog_hint}",
             "Pin pleed: the puzzle icon in the toolbar, then the pin next to pleed.",
         ],
         "firefox_temp": [
@@ -303,13 +302,18 @@ _TEXT = {
         "launched": "{name} was started.",
         "reload": "If the extension was loaded before, reload it in {name} to pick up this version.",
         "families": {"chromium": "Chromium family", "firefox": "Firefox family"},
+        # The folder is hidden in the file dialog (Library on a Mac, AppData on Windows): paste it.
+        "dialog_hint": {
+            "Darwin": "The folder is hidden in the dialog: press Cmd+Shift+G and paste the path.",
+            "Windows": "AppData is hidden in the dialog: paste the path into its address bar (Ctrl+L).",
+            "Linux": "In the dialog, press Ctrl+L and paste the path.",
+        },
     },
     "ru": {
         "chromium": [
             "Откройте {url} в {name}: вставьте адрес в адресную строку.",
             "Включите «Режим разработчика» (переключатель на этой странице).",
-            "Нажмите «Загрузить распакованное расширение» и выберите папку:\n   {folder}\n"
-            "   На маке эта папка в окне выбора скрыта: нажмите Cmd+Shift+G и вставьте путь.",
+            "Нажмите «Загрузить распакованное расширение» и выберите папку:\n   {folder}\n   {dialog_hint}",
             "Закрепите pleed: значок пазла на панели браузера, затем булавка рядом с pleed.",
         ],
         "firefox_temp": [
@@ -351,6 +355,11 @@ _TEXT = {
             "Если расширение уже было загружено, перезагрузите его в {name}, чтобы получить эту версию."
         ),
         "families": {"chromium": "семейство Chromium", "firefox": "семейство Firefox"},
+        "dialog_hint": {
+            "Darwin": "В окне выбора эта папка скрыта: нажмите Cmd+Shift+G и вставьте путь.",
+            "Windows": "AppData в окне выбора скрыта: вставьте путь в адресную строку окна (Ctrl+L).",
+            "Linux": "В окне выбора нажмите Ctrl+L и вставьте путь.",
+        },
     },
 }
 
@@ -363,10 +372,13 @@ def steps(
     revealed: bool = False,
     launched: bool = False,
     pair_step: bool = True,
+    system: str | None = None,
 ) -> list[str]:
     """The text to print: a heading, where the files are, then the numbered steps. ``pair_step``
-    False leaves out «run `pleed pair`» (the setup wizard shows the code itself)."""
+    False leaves out «run `pleed pair`» (the setup wizard shows the code itself). ``system`` (as
+    ``platform.system()`` names it) picks the file-dialog hint; default: this machine."""
     text = _TEXT.get(lang, _TEXT["en"])
+    hints = text["dialog_hint"]
     values = {
         "name": browser.name,
         "url": browser.extensions_url,
@@ -375,6 +387,7 @@ def steps(
         "xpi": installed.xpi,
         "version": installed.version,
         "family": text["families"][browser.family],
+        "dialog_hint": hints.get(system or _browsers.current_system(), hints["Linux"]),
     }
     lines = [text["head"].format(**values), text["folder"].format(**values)]
     if installed.xpi is not None:

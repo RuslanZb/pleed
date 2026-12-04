@@ -48,6 +48,7 @@ from pleed.model import Transcript
 from pleed.queue import JobQueue, NotRetryable, has_audio, subprocess_runner
 from pleed.server import auth
 from pleed.server.app import create_app
+from pleed.service.windows import record_daemon, watch_stop_event
 from pleed.store import SessionStore, UnknownSession
 from pleed.wizard_system import RealSystem
 from pleed.wizard_text import Texts
@@ -56,12 +57,27 @@ from pleed.wizard_ui import RichUI
 log = logging.getLogger("pleed")
 
 
+def _utf8_output() -> None:
+    """Windows: output that goes to a pipe or a file (``pleed doctor > out.txt``, a script, a scheduled
+    task) is in the ANSI code page, which has no ✓ or Cyrillic outside a Russian system, and the first
+    such character ended the command with a traceback. Write UTF-8 there instead; a real console is
+    already Unicode (Python writes it through the wide-character console API)."""
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        if stream is not None and encoding != "utf8" and hasattr(stream, "reconfigure"):
+            with contextlib.suppress(Exception):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 class _App(typer.Typer):
     """The root command. A package missing inside a command (a lazy import, such as the calendar
     libraries) prints the same one line as at startup: typer's own exception display would otherwise show
     its traceback before ``deps``' hook is reached."""
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        _utf8_output()
         try:
             return super().__call__(*args, **kwargs)
         except ImportError as error:
@@ -180,9 +196,20 @@ class _Server(uvicorn.Server):
     """uvicorn re-raises the signal that stopped it once it has shut down, which kills the process
     before any code after ``run()``; so cleanup runs inside the signal capture instead."""
 
-    def __init__(self, server_config: uvicorn.Config, on_exit: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        server_config: uvicorn.Config,
+        on_exit: Callable[[], None],
+        on_started: Callable[[], None] = lambda: None,
+    ) -> None:
         super().__init__(server_config)
         self._on_exit = on_exit
+        self._on_started = on_started
+
+    async def startup(self, sockets: list | None = None) -> None:
+        await super().startup(sockets)
+        if self.started:  # listening: this is the one daemon of the port (a failed bind exits)
+            self._on_started()
 
     @contextlib.contextmanager
     def capture_signals(self) -> Iterator[None]:
@@ -193,10 +220,29 @@ class _Server(uvicorn.Server):
                 self._on_exit()
 
 
+def _log_to_file(log_file: Path) -> None:
+    """Send stdout and stderr (the logs, uvicorn's and tracebacks) to ``log_file``, appended: the
+    Windows service runs without a console, where both are None."""
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    stream = log_file.open("a", encoding="utf-8", errors="replace", buffering=1)
+    sys.stdout = stream
+    sys.stderr = stream
+
+
 @app.command()
-def serve() -> None:
+def serve(
+    log_file: Annotated[
+        Path | None, typer.Option("--log-file", hidden=True, help="Append all output to this file.")
+    ] = None,
+    home: Annotated[str | None, typer.Option("--home", hidden=True, help="Use this PLEED_HOME.")] = None,
+) -> None:
     """Run the daemon in the foreground: HTTP server, processing queue, hourly retention sweep,
     calendar sync every 10 minutes."""
+    # Both are for the Windows service, which has no environment of its own to carry them.
+    if home:
+        os.environ["PLEED_HOME"] = home
+    if log_file is not None:
+        _log_to_file(log_file)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         settings = config.load()
@@ -217,6 +263,7 @@ def serve() -> None:
         use_colors=False,
     )
     stopped = threading.Lock()
+    forget_pid: list[Callable[[], None]] = []
     stop_sweeper: Callable[[], None] = lambda: None  # noqa: E731 - replaced once the sweeper runs
     stop_calendars: Callable[[], None] = lambda: None  # noqa: E731 - replaced once the refresher runs
 
@@ -227,16 +274,31 @@ def serve() -> None:
         stop_calendars()
         queue.stop()
         log.info("queue stopped")
+        for forget in forget_pid:
+            forget()
 
-    server = _Server(server_config, shutdown)
+    def started() -> None:
+        # Windows: the service manager ends this very process when a stop request is not answered.
+        # Written once the port is ours, so a second daemon of the same home never takes the place
+        # of the first in the file, and a daemon whose stop event was taken is still found.
+        forget_pid.append(record_daemon())
+
+    server = _Server(server_config, shutdown, started)
     queue.start()
     stop_sweeper = _start_sweeper(store)
     stop_calendars = calendar.start_refresher(config.load).stop
+
+    def stop_requested() -> None:  # Windows: the service manager's stop event (there is no SIGTERM)
+        log.info("stop requested")
+        server.should_exit = True
+
+    stop_watch = watch_stop_event(stop_requested)
     log.info("pleed %s serving on http://%s:%d", pleed.__version__, HOST, settings.server.port)
     try:
         server.run()
     finally:
         shutdown()
+        stop_watch()
 
 
 # ---- setup and pairing -----------------------------------------------------------------

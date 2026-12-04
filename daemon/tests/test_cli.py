@@ -20,6 +20,7 @@ from typer.testing import CliRunner
 
 from pleed import cli as cli_module
 from pleed import client, config, engines, paths, secrets, service
+from pleed._proc import alive
 from pleed.cli import app
 from pleed.engines.base import EngineInfo
 from pleed.queue import JobQueue, RunResult
@@ -172,7 +173,7 @@ def test_cli_help_lists_commands():
 
 def test_python_dash_m_runs_the_same_cli():
     done = subprocess.run(
-        [sys.executable, "-m", "pleed", "--help"], check=False, capture_output=True, text=True
+        [sys.executable, "-m", "pleed", "--help"], check=False, capture_output=True, encoding="utf-8"
     )
     assert done.returncode == 0
     assert "doctor" in done.stdout
@@ -759,6 +760,99 @@ def test_serve_exits_1_with_the_config_error(caplog):
     assert any("absolute path" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
 
 
+class StopSoon:
+    """Stands in for ``watch_stop_event``: the service manager's stop request arrives a moment after
+    the start, as on Windows (runs on every OS)."""
+
+    def __init__(self, *, first: bool = True) -> None:
+        self.first = first
+        self.closed = False
+        self.names: list[str | None] = []
+
+    def __call__(self, on_stop, name=None):
+        import threading
+
+        from pleed.service.windows import StopWatch
+
+        self.names.append(name)
+        threading.Timer(1.0, on_stop).start()
+        return StopWatch(self.close, first=self.first)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def pid_file(monkeypatch) -> list[str]:
+    seen: list[str] = []
+
+    def record_daemon():
+        seen.append("recorded")
+        return lambda: seen.append("forgotten")
+
+    monkeypatch.setattr(cli_module, "record_daemon", record_daemon)
+    return seen
+
+
+def test_serve_stops_on_the_stop_event_and_records_its_pid(monkeypatch, pid_file):
+    write_port(free_port())
+    watch = StopSoon()
+    monkeypatch.setattr(cli_module, "watch_stop_event", watch)
+    result = invoke("serve")
+    assert result.exit_code == 0, result.output
+    assert watch.names == [None]  # the event of this PLEED_HOME
+    assert watch.closed
+    assert pid_file == ["recorded", "forgotten"]
+
+
+def test_a_daemon_whose_stop_event_was_taken_still_records_its_pid(monkeypatch, pid_file):
+    # it holds the port, so it is the daemon the manager must be able to end
+    write_port(free_port())
+    monkeypatch.setattr(cli_module, "watch_stop_event", StopSoon(first=False))
+    result = invoke("serve")
+    assert result.exit_code == 0, result.output
+    assert pid_file == ["recorded", "forgotten"]
+
+
+def test_a_daemon_that_cannot_get_the_port_records_no_pid(monkeypatch, pid_file):
+    # a second daemon of the same home must not take the first one's place in daemon.pid
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        write_port(taken.getsockname()[1])
+        monkeypatch.setattr(cli_module, "watch_stop_event", StopSoon())
+        result = invoke("serve")
+    assert result.exit_code != 0
+    assert pid_file == []
+
+
+def test_serve_takes_home_and_log_file_from_its_options(monkeypatch, tmp_path, pid_file):
+    # the Windows task has no environment of its own: both come as hidden options
+    home = tmp_path / "other home"
+    monkeypatch.setenv("PLEED_HOME", str(home))
+    port = free_port()
+    write_port(port)
+    monkeypatch.setenv("PLEED_HOME", str(tmp_path / "not this one"))
+    monkeypatch.setattr(sys, "stdout", sys.stdout)  # serve sends both to the log file
+    monkeypatch.setattr(sys, "stderr", sys.stderr)
+    runner_streams = []  # the test runner's own streams: dropped, they would close its buffers
+    real_log_to_file = cli_module._log_to_file
+
+    def log_to_file(path):
+        runner_streams.extend([sys.stdout, sys.stderr])
+        real_log_to_file(path)
+
+    monkeypatch.setattr(cli_module, "_log_to_file", log_to_file)
+    monkeypatch.setattr(cli_module, "watch_stop_event", StopSoon())
+    log = tmp_path / "logs" / "daemon.log"
+    result = invoke("serve", "--home", str(home), "--log-file", str(log))
+    assert result.exit_code == 0, result.output
+    assert os.environ["PLEED_HOME"] == str(home)
+    assert config.path().is_relative_to(home)
+    text = log.read_text(encoding="utf-8")
+    assert f"127.0.0.1:{port}" in text  # the server's own start line went to the file
+
+
 def test_engines_provider_falls_back_to_the_last_good_settings():
     provider = cli_module._engines_provider(config.Settings())
     assert {r["name"] for r in provider()} >= {"openai"}
@@ -826,15 +920,28 @@ def wait_for_health(port, proc, timeout=30):
     raise AssertionError("daemon did not come up")
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
-def test_serve_answers_health_and_stops_the_queue_on_a_signal(sig):
+# How the service manager stops the daemon: a signal on POSIX, the stop event on Windows.
+STOPS = ["event"] if os.name == "nt" else [signal.SIGTERM, signal.SIGINT]
+
+
+def stop_serve(proc, how):
+    if how == "event":
+        from pleed.service import windows
+
+        assert windows.request_stop(), "the daemon does not watch its stop event"
+    else:
+        proc.send_signal(how)
+
+
+@pytest.mark.parametrize("how", STOPS)
+def test_serve_answers_health_and_stops_the_queue_on_a_signal(how):
     port = free_port()
     write_port(port)
     proc = serve_process(port)
     try:
         health = wait_for_health(port, proc)
         assert health == {"ok": True, "version": "0.1.0", "protocol": 1}
-        proc.send_signal(sig)
+        stop_serve(proc, how)
         _, err = proc.communicate(timeout=30)
     finally:
         if proc.poll() is None:
@@ -847,15 +954,12 @@ def test_serve_answers_health_and_stops_the_queue_on_a_signal(sig):
 def _wait_dead(pid, timeout=2.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        if not alive(pid):
             return True
         time.sleep(0.05)
     return False
 
 
-@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
 def test_serve_shuts_down_promptly_while_a_job_runs_and_leaves_no_orphan(tmp_path):
     # The daemon's pipeline is replaced by a long sleeper through a sitecustomize in the serve
     # process only; the real pipeline cannot be made to run for minutes in a test.
@@ -889,7 +993,7 @@ def test_serve_shuts_down_promptly_while_a_job_runs_and_leaves_no_orphan(tmp_pat
         assert store.get(SID).state == "processing"
         child = int(pid_file.read_text())
         started = time.monotonic()
-        proc.send_signal(signal.SIGTERM)
+        stop_serve(proc, STOPS[0])
         _, err = proc.communicate(timeout=30)
         elapsed = time.monotonic() - started
         orphaned = not _wait_dead(child)  # checked before the cleanup below can hide it
@@ -898,8 +1002,8 @@ def test_serve_shuts_down_promptly_while_a_job_runs_and_leaves_no_orphan(tmp_pat
             proc.kill()
             proc.communicate()
         if child is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(child, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                os.kill(child, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
     assert elapsed < 15, f"shutdown took {elapsed:.1f} s"  # well under launchd's ExitTimeOut
     assert "queue stopped" in err
     assert not orphaned, "the pipeline outlived the daemon"
@@ -917,3 +1021,14 @@ def test_serve_fails_when_the_port_is_taken():
         _, err = proc.communicate(timeout=30)
     assert proc.returncode != 0
     assert "queue stopped" in err  # the queue was started and is stopped again on the way out
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the ANSI code page of a Windows pipe")
+def test_output_to_a_pipe_is_utf8_on_windows():
+    """`pleed doctor > out.txt` and scripts: a ✓ or a Cyrillic word must not end the command."""
+    env = {**os.environ, "PYTHONIOENCODING": "", "PYTHONUTF8": "0", "LANG": "ru_RU.UTF-8"}
+    done = subprocess.run(
+        [sys.executable, "-m", "pleed", "doctor"], check=False, capture_output=True, env=env, timeout=120
+    )
+    assert b"Traceback" not in done.stderr, done.stderr.decode("utf-8", "replace")
+    assert "служба".encode() in done.stdout or "демон".encode() in done.stdout, done.stdout[:300]

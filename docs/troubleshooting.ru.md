@@ -32,11 +32,11 @@ pleed doctor
 
 ### service_installed
 
-**Что значит.** Фоновой службы (в macOS это агент launchd `io.github.pleed`, который запускает pleed при входе в систему) нет, она установлена, но не работает, или менеджер служб не удалось опросить.
+**Что значит.** Фоновой службы (в macOS это агент launchd `io.github.pleed`, в Windows задача `pleed` в Планировщике заданий; оба запускают pleed при входе в систему) нет, она установлена, но не работает, или менеджер служб не удалось опросить.
 
 **Причина.** Настройка запускалась с `--no-service` или этот шаг пропустили; служба падает при старте (испорченный файл настроек, нет пакета); или её удалили.
 
-**Как исправить.** `pleed setup` установит её (заново). Если она установлена, но не работает, посмотрите журнал, который назван в сообщении: `daemon.log` в папке данных (macOS: `~/Library/Application Support/pleed/daemon.log`). В Windows проверка пишет, что служба пока не поддерживается; запускайте `pleed serve`.
+**Как исправить.** `pleed setup` установит её (заново). Если она установлена, но не работает, посмотрите журнал, который назван в сообщении: `daemon.log` в папке данных (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). В Windows задача сама запускает pleed снова в течение 5 минут, если он остановился; `Start-ScheduledTask pleed` запускает его сразу.
 
 ### port_owner
 
@@ -203,6 +203,16 @@ Zoom решает для каждой встречи и каждого чело�
 
 GigaAM расшифровывает только русский и требует, чтобы язык речи был задан русским (`general.language = "ru"`). При `auto` он пропускается, и работает следующий движок цепочки. Ему также нужен `ffmpeg` в `PATH`. См. [engines.ru.md](engines.ru.md#gigaam).
 
+### Windows: uv пишет «Access is denied», и pleed больше не запускается
+
+`uv tool install --force` (или другая переустановка всей программы) запускалась при работающей фоновой службе: Windows не даёт удалить Python службы, uv останавливается на середине, и `pleed` после этого пишет `uv trampoline failed` или не находится. Старый демон может ещё работать из памяти и держать порт 47811. Завершите его, затем установите заново и запустите настройку:
+
+```powershell
+Get-NetTCPConnection -LocalPort 47811 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+```
+
+Затем выполните команду установки из [install-windows.ru.md](install-windows.ru.md#1-установите-pleed) и `pleed setup`. Настройки, ключи и записи сохраняются. В следующий раз перед установкой поверх установленного pleed выполните `pleed uninstall --keep-data`; для `uv tool upgrade pleed` это не нужно.
+
 ### Где журналы?
 
-Фоновая служба пишет `daemon.log` в папку данных (macOS: `~/Library/Application Support/pleed/daemon.log`). `pleed serve` пишет журнал в терминал. В журналах никогда нет API-ключей, адресов календарей и токенов вебхука.
+Фоновая служба пишет `daemon.log` в папку данных (macOS: `~/Library/Application Support/pleed/daemon.log`, Windows: `%LOCALAPPDATA%\pleed\data\daemon.log`). `pleed serve` пишет журнал в терминал. В журналах никогда нет API-ключей, адресов календарей и токенов вебхука.
