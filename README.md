@@ -26,7 +26,6 @@ pleed turns your browser calls into transcripts where every line is under the ri
 |---|---|
 | macOS (Apple silicon or Intel) | Supported. Apple silicon uses `mlx-whisper` on the GPU, Intel uses `faster-whisper`. The background service starts at login. |
 | Windows | In progress ([details](docs/install-windows.md)) |
-| Linux | Not yet ([details](docs/install-linux.md)) |
 
 Safari is not supported. Browsers of the two families other than Chrome and Zen use the same builds but have not been tested.
 
@@ -68,9 +67,9 @@ It asks nothing. It checks the machine, picks the speech engine and model recomm
 
 **3. Done.** Join a Google Meet call (try [meet.new](https://meet.new)), press "Record" on the pleed banner, say a few sentences and leave. A few minutes after the call the transcript is in `~/pleed/transcripts`. `pleed doctor` checks everything at any time.
 
-### Windows and Linux
+### Windows
 
-Windows support is in progress; Linux is not supported yet. See [docs/install-windows.md](docs/install-windows.md) and [docs/install-linux.md](docs/install-linux.md) for what works already.
+Windows support is in progress: see [docs/install-windows.md](docs/install-windows.md) for what works already.
 
 ## What you get
 
@@ -175,7 +174,7 @@ Not yet. Chromium browsers load the extension unpacked from the folder `pleed se
 
 | Document | For |
 |---|---|
-| [Install on macOS](docs/install-macos.md) · [Linux](docs/install-linux.md) · [Windows](docs/install-windows.md) | users |
+| [Install on macOS](docs/install-macos.md) · [Windows](docs/install-windows.md) | users |
 | [Settings](docs/settings.md) · [Engines](docs/engines.md) · [Calendar](docs/calendar.md) · [Privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md) | users |
 | [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Testing](docs/testing.md) · [Releasing](docs/release.md) | developers |
 | [Contributing](CONTRIBUTING.md): adding a call platform, an engine or an output format | contributors |
