@@ -424,7 +424,7 @@ def create_app(
         await run_in_threadpool(remember_build, request)
         bundled = await run_in_threadpool(extension_builds.bundled, extension_bundle)
         platforms = {name: {"enabled": p.enabled, "start": p.start} for name, p in settings.platforms.items()}
-        telemost = settings.platforms["telemost"]
+        telemost = settings.telemost
         managed = recorders.scoped(request_token(request))
         chooser = request.query_params.get("recording_chooser") == "1"
         recorder = {}

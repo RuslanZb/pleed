@@ -605,7 +605,7 @@ class SessionStore:
     def _read_meta(self, sid: str) -> dict[str, Any] | None:
         """``None`` when the session does not exist; ``CorruptSession`` when its file is bad."""
         try:
-            raw = (self.root / sid / "session.json").read_text(encoding="utf-8")
+            raw = _fs.read_text(self.root / sid / "session.json", encoding="utf-8")
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as exc:

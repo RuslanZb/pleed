@@ -41,7 +41,7 @@ def start(sid, role=None, attempt=None):
 def recorder_api(tmp_path, monkeypatch):
     pairing = PairingManager(paths.config_dir())
     settings = config.load()
-    settings.platforms["telemost"].choose_recorder = True
+    settings.telemost.choose_recorder = True
     config.save(settings)
     store = SessionStore(tmp_path / "sessions")
     app = create_app(store, config, pairing=pairing, clock=lambda: T)
@@ -69,7 +69,7 @@ def test_old_addon_excluded_and_disabled_rooms(recorder_api):
     config.save(settings)
     guest = {"url": URL, "role": "guest"}
     assert client.post("/v1/recorder", json=guest, headers=auth).json()["error"] == "excluded"
-    settings.platforms["telemost"].enabled = False
+    settings.telemost.enabled = False
     config.save(settings)
     assert client.post("/v1/recorder", json=guest, headers=auth).json()["error"] == "unavailable"
 

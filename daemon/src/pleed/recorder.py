@@ -102,9 +102,9 @@ class Recorders:
             if attempt.phase == "joining" and time.monotonic() - attempt.created > 25:
                 del self.personal[code]
 
-    def check(self, room: Room, title: str = "") -> config.PlatformSettings:
+    def check(self, room: Room, title: str = "") -> config.TelemostSettings:
         settings = self.settings()
-        platform = settings.platforms["telemost"]
+        platform = settings.telemost
         if not platform.enabled or not platform.choose_recorder:
             raise RecorderError("unavailable")
         if is_excluded(settings.recording.exclude, room[1], title):
@@ -208,7 +208,7 @@ class Recorders:
                 if previous and previous.recording_role == "guest":
                     raise RecorderError("wrong_attempt", 403)
             if start and start.platform == "telemost" and attempt is None:
-                platform = self.settings().platforms["telemost"]
+                platform = self.settings().telemost
                 if (
                     start.recording_role or platform.choose_recorder or self.guest_owns(start.meeting_code)
                 ) and (
