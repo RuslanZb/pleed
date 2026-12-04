@@ -66,7 +66,7 @@ pleed setup
 
 It checks the machine, recommends and downloads a speech engine, asks where transcripts go and how recording should start, optionally connects a calendar, installs the background service, puts the browser extension in a stable folder with the exact steps to load it, and shows a 6-digit pairing code. Keep the terminal open while you load the extension and enter the code in its toolbar popup.
 
-**3. Done.** Join a Google Meet call (try [meet.new](https://meet.new)), answer "Yes" on the pleed banner, say a few sentences and leave. A few minutes after the call the transcript is in `~/pleed/transcripts`. `pleed doctor` checks everything at any time.
+**3. Done.** Join a Google Meet call (try [meet.new](https://meet.new)), press "Record" on the pleed banner, say a few sentences and leave. A few minutes after the call the transcript is in `~/pleed/transcripts`. `pleed doctor` checks everything at any time.
 
 ### Linux and Windows
 
@@ -141,7 +141,7 @@ The commands you will use most:
 - Audio goes from the call page to the extension and over `127.0.0.1` to the program on the same computer. The program listens only on the loopback address and every request needs a token made by pairing.
 - Nothing leaves your machine unless you configure a cloud engine (the audio of each utterance goes to that provider), a webhook, or a calendar (its feed is downloaded from your calendar provider). No telemetry, no accounts.
 - API keys and calendar links live in the system keychain, never in the settings file or logs.
-- Recording others may require their consent where you or they are. pleed does not announce itself in the call; whether and how to tell the other participants is up to you. The default start mode `ask` asks before every call, and nothing leaves the page until you answer "Yes".
+- Recording others may require their consent where you or they are. pleed does not announce itself in the call; whether and how to tell the other participants is up to you. The default start mode `ask` asks before every call, and nothing leaves the page until you press "Record" on the banner.
 
 Details: [docs/privacy.md](docs/privacy.md).
 

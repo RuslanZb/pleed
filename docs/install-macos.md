@@ -104,7 +104,7 @@ The popup then shows **Ready**. Pair another browser any time with `pleed pair`.
 
 ## 5. Make a test call
 
-Open [meet.new](https://meet.new) and join the call. With the start mode **Ask**, a banner in the corner asks "pleed: record this call?". Press **Yes** (or **Record this call** in the popup). The toolbar icon turns red while it records.
+Open [meet.new](https://meet.new) and join the call. With the start mode **Ask**, a banner at the top centre of the page asks "Record this call?". Press **Record** (or **Record this call** in the popup). The toolbar icon turns red while it records.
 
 ![The popup while a call waits for consent](img/popup-consent.png)
 
