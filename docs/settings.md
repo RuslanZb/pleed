@@ -2,7 +2,7 @@
 
 English · [Русский](settings.ru.md)
 
-All settings live in one TOML file, `config.toml`, created with the defaults below the first time pleed starts (`pleed setup` writes your answers into it).
+All settings live in one TOML file, `config.toml`, created with the defaults below the first time pleed starts (`pleed setup` fills it in, keeping what is already there).
 
 | OS | `config.toml` |
 |---|---|
