@@ -859,6 +859,11 @@ class Extension(Step):
             if refreshed:
                 ui.status("ok", t("extension.refreshed"), "\n".join(refreshed))
             return "ok"
+        if "chosen" not in answers and ctx.opt.express:  # no question: the browser this person uses
+            found = system.detect_browsers()
+            shown = pick_browser(found, system.default_browser())
+            answers["chosen"] = [shown] if shown else []
+            answers["others"] = [b for b in found if b is not shown]
         if "chosen" not in answers:
             found = system.detect_browsers()
             if not found:
@@ -878,8 +883,21 @@ class Extension(Step):
         if not answers.get("opened"):
             for browser in chosen:
                 ui.panel(browser.name, system.open_extension(browser, ctx.t.lang))
+            if ctx.opt.express and not chosen:  # none recognised: it may be one setup does not know
+                ui.status("warn", t("extension.none_found"))
+                for family, lines in system.generic_extension_steps(ctx.t.lang):
+                    ui.panel(t(f"extension.generic_{family}"), lines)
+            others = answers.get("others") or []
+            if others:  # one line: the command names the browser, or each name shows its id
+                if len(others) == 1:
+                    names, target = others[0].name, others[0].id
+                else:
+                    names, target = ", ".join(f"{b.name} ({b.id})" for b in others), "<name>"
+                ui.status(
+                    "info", t("extension.others", names=names), f"pleed extension open --browser {target}"
+                )
             answers["opened"] = True
-            if ctx.opt.interactive:
+            if ctx.opt.interactive and not ctx.opt.express:  # express: the pairing wait proves it loaded
                 ui.pause(t("extension.loaded_q"))
         port = ctx.settings.server.port
         if system.daemon_health() is None:  # nothing could pair: fail now instead of a 10-minute wait
@@ -912,8 +930,17 @@ class Extension(Step):
             raise SetupError(t("extension.daemon_gone"), t("extension.daemon_fix"))
         if result == "expired":
             raise SetupError(t("extension.expired"), t("extension.expired_fix"))
-        ui.status("ok", t("extension.paired", browsers=", ".join(b.name for b in chosen)))
+        if ctx.opt.express:  # the code may have been typed into another browser than the one shown
+            ui.status("ok", t("extension.paired_any"))
+        else:
+            ui.status("ok", t("extension.paired", browsers=", ".join(b.name for b in chosen)))
         return "ok"
+
+
+def pick_browser(found: list[Browser], preferred: str | None) -> Browser | None:
+    """The browser express shows the steps for: the system default when it is supported and installed,
+    else the first one found; None when no supported browser was found."""
+    return next((b for b in found if b.id == preferred), found[0] if found else None)
 
 
 def _engine_default_model(engine: str) -> str | None:

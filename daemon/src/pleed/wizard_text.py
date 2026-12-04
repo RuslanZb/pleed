@@ -333,6 +333,11 @@ _EN: dict[str, str] = {
     ),
     "summary.settings_opened": "it is open in your browser now; later: `pleed settings`",
     "summary.settings_open": "open it with `pleed settings`",
+    "extension.others": "Other browsers found: {names}. To load pleed there:",
+    "extension.none_found": "No browser setup knows was found; here are the steps for both kinds of browser.",
+    "extension.generic_chromium": "Chromium family: Chrome, Edge, Brave, Arc, Vivaldi, Opera, Yandex Browser",
+    "extension.generic_firefox": "Firefox family: Firefox, Zen, LibreWolf, Floorp",
+    "extension.paired_any": "Browser paired. pleed is ready for your next call.",
 }
 
 _RU: dict[str, str] = {
@@ -648,6 +653,13 @@ _RU: dict[str, str] = {
     ),
     "summary.settings_opened": "она открыта в браузере; потом: `pleed settings`",
     "summary.settings_open": "откройте её командой `pleed settings`",
+    "extension.others": "Найдены и другие браузеры: {names}. Чтобы загрузить pleed туда:",
+    "extension.none_found": "Знакомых настройке браузеров не нашлось; вот шаги для обоих видов браузеров.",
+    "extension.generic_chromium": (
+        "Семейство Chromium: Chrome, Edge, Brave, Arc, Vivaldi, Opera, Яндекс Браузер"
+    ),
+    "extension.generic_firefox": "Семейство Firefox: Firefox, Zen, LibreWolf, Floorp",
+    "extension.paired_any": "Браузер подключён. pleed готов к следующему созвону.",
 }
 
 TEXT: dict[str, dict[str, str]] = {"en": _EN, "ru": _RU}

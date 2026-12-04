@@ -94,6 +94,7 @@ class FakeSystem:
         self.now = 1000.0
         self.service_state = "not_installed"
         self.logged: list[str] = []
+        self.generic_steps = 0  # times the steps for both browser families were printed
         self.screen = True  # whether the settings page can open in a browser here
         self.settings_opened = 0
 
@@ -237,6 +238,13 @@ class FakeSystem:
     def open_extension(self, browser: browsers.Browser, lang: str) -> list[str]:
         self.opened.append(browser.id)
         return [f"pleed extension for {browser.name}", "1. Open the extensions page."]
+
+    def generic_extension_steps(self, lang: str) -> list[tuple[str, list[str]]]:
+        self.generic_steps += 1
+        return [
+            ("chromium", ["1. Open chrome://extensions and turn on Developer mode."]),
+            ("firefox", ["1. Open about:debugging#/runtime/this-firefox."]),
+        ]
 
     def new_pairing_code(self) -> str:
         code = f"{482917 + len(self.codes)}"
@@ -1552,7 +1560,7 @@ def express(
     return code, console.export_text(), remaining, ui.prompts
 
 
-PAIRING = ["", ""]  # browsers: the marked one; the extension shows: Enter
+PAIRING: list[str] = []  # express asks nothing, not even for the browser: the code and the wait only
 
 
 def test_express_asks_nothing_before_the_browser_extension():
@@ -1560,7 +1568,7 @@ def test_express_asks_nothing_before_the_browser_extension():
     code, out, remaining, prompts = express(system, PAIRING)
     assert code == 0, out
     assert remaining == []
-    assert [section for section, _ in prompts] == ["Browser extension", "Browser extension"]
+    assert prompts == []  # not a single question: only the code to type into the extension
     settings = config.load()
     assert settings.transcription.engines == ["auto"]
     assert settings.transcription.options == {
@@ -1577,6 +1585,9 @@ def test_express_asks_nothing_before_the_browser_extension():
     assert system.opened == ["zen"] and system.paired == 1
     assert system.doctor_runs == 1
     flat = " ".join(out.split())
+    assert "Press Enter" not in out
+    assert "Other browsers found: Chrome" in flat
+    assert "pleed extension open --browser chrome" in flat
     assert "whisper-large-v3-turbo (1.6 GB)" in flat  # what downloads and how big, before it does
     assert "Step 6/6" in out and "Step 7/" not in out
     assert "Download whisper-large-v3-turbo now" not in out
@@ -1604,7 +1615,7 @@ def test_express_skips_the_download_of_a_model_already_there():
     assert code == 0, out
     assert system.prepared == []
     assert "whisper-large-v3-turbo is already downloaded" in out
-    assert len(prompts) == 2
+    assert prompts == []
 
 
 def custom_settings() -> None:
@@ -1657,7 +1668,7 @@ def test_express_on_a_partial_config_fills_only_what_is_missing():
     system = FakeSystem()
     code, out, _, prompts = express(system, PAIRING)
     assert code == 0, out
-    assert len(prompts) == 2
+    assert prompts == []
     raw = tomllib.loads(config.path().read_text())
     assert raw["general"]["own_name"] == "Kept Name"
     assert raw["general"]["language"] == "auto"
@@ -1691,10 +1702,10 @@ def test_express_opens_the_settings_page_only_when_it_can():
 def test_express_keeps_the_recovery_menu_when_a_step_fails():
     system = FakeSystem()
     system.prepare_failures = [OSError("connection reset by peer")]
-    code, out, remaining, prompts = express(system, ["", *PAIRING])  # the failure menu: Enter = try again
+    code, out, remaining, prompts = express(system, [""])  # the failure menu: Enter = try again
     assert code == 0, out
     assert remaining == []
-    assert prompts[0][0] == "Transcription"
+    assert [section for section, _ in prompts] == ["Transcription"]
     assert "Type a number [1]" in out
     assert len(system.prepared) == 1
 
@@ -1718,7 +1729,7 @@ def test_menus_say_type_a_number_and_show_no_cursor():
 def test_setup_cli_runs_express_by_default_and_the_full_wizard_with_custom(monkeypatch):
     express_system = FakeSystem()
     monkeypatch.setattr(cli, "_wizard_system", lambda: express_system)
-    result = CliRunner().invoke(cli.app, ["setup", "--lang", "en"], input="\n\n")
+    result = CliRunner().invoke(cli.app, ["setup", "--lang", "en"], input="")
     assert result.exit_code == 0, result.output
     assert "Step 6/6" in result.output
     assert express_system.paired == 1 and express_system.settings_opened == 1
@@ -1764,3 +1775,68 @@ def test_real_system_opens_the_settings_page_like_pleed_settings(monkeypatch):
     monkeypatch.setattr(wizard_system, "has_display", lambda: False)
     assert wizard_system.RealSystem().open_settings() is False
     assert len(opened) == 1
+
+
+@pytest.mark.parametrize(
+    ("default", "found", "shown", "others"),
+    [
+        ("chrome", ["zen", "chrome"], "chrome", ["Zen"]),  # the default browser, supported and installed
+        (None, ["zen", "chrome"], "zen", ["Chrome"]),  # default unknown or unsupported: the first found
+        ("arc", ["zen", "chrome"], "zen", ["Chrome"]),  # supported but not installed here: the first found
+        ("zen", ["zen"], "zen", []),
+    ],
+)
+def test_express_shows_the_steps_for_one_browser_without_asking(default, found, shown, others):
+    system = FakeSystem()
+    system.default_browser_id = default
+    every = {
+        "zen": browsers.Browser("zen", "Zen", "firefox"),
+        "chrome": browsers.Browser("chrome", "Chrome", "chromium"),
+    }
+    system.browsers = [every[b] for b in found]
+    code, out, _, prompts = express(system, [])
+    assert code == 0, out
+    assert prompts == []
+    assert system.opened == [shown]
+    flat = " ".join(out.split())
+    for name in others:
+        assert f"Other browsers found: {name}" in flat
+    if not others:
+        assert "Other browsers found" not in flat
+    assert system.paired == 1
+
+
+def test_express_without_a_known_browser_prints_the_steps_for_both_families():
+    system = FakeSystem()
+    system.browsers = []
+    code, out, _, prompts = express(system, [])
+    assert code == 0, out
+    assert prompts == []
+    assert system.opened == [] and system.generic_steps == 1
+    assert "chrome://extensions" in out and "about:debugging" in out
+    assert system.codes and system.paired == 1  # still waits for the code: the browser may be one we missed
+
+
+def test_custom_still_asks_for_the_browsers_and_waits_for_enter():
+    system = FakeSystem()
+    _, out, _ = run(system, HAPPY)
+    assert "Press Enter when the extension shows in the browser" in out
+    assert "Browsers" in out
+
+
+def test_real_system_prints_the_steps_for_both_families():
+    found = wizard_system.RealSystem().generic_extension_steps("en")
+    assert [family for family, _ in found] == ["chromium", "firefox"]
+    text = {family: "\n".join(lines) for family, lines in found}
+    assert "chrome://extensions" in text["chromium"]
+    assert "about:debugging" in text["firefox"]
+    assert "pleed pair" not in text["chromium"]  # setup shows the code itself
+
+
+def test_several_other_browsers_are_listed_with_their_ids():
+    system = FakeSystem()
+    system.browsers.append(browsers.Browser("arc", "Arc", "chromium"))
+    _, out, _, _ = express(system, [])
+    flat = " ".join(out.split())
+    assert "Other browsers found: Chrome (chrome), Arc (arc)" in flat
+    assert "pleed extension open --browser <name>" in flat

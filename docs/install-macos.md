@@ -52,13 +52,13 @@ On an Intel Mac use `pleed[faster,openai]`. If you change the extension's code, 
 pleed setup
 ```
 
-It speaks English or Russian (system language, or `--lang en` / `--lang ru`) and, apart from linking your browser, asks nothing: everything it picks can be changed later on the settings page. In order:
+It speaks English or Russian (system language, or `--lang en` / `--lang ru`) and asks nothing: everything it picks can be changed later on the settings page. In order:
 
 1. **System check**: one line when all is fine (macOS, GPU, free disk). The details show only when something needs attention, such as little free disk space or port 47811 held by another program.
 2. **Transcription**: the engine and model recommended for this Mac (Apple silicon: `mlx-whisper` with `whisper-large-v3-turbo`, 1.6 GB; Intel: `faster-whisper`). Setup names the model and its download size, then downloads it with a progress bar. A model that is already downloaded is not fetched again. See [engines.md](engines.md).
 3. **Settings**: the defaults. The language of your calls is detected per call (`auto`), your own microphone track gets the name the call shows for you, transcripts go to `~/pleed/transcripts` as Markdown and JSON, recording starts with **Ask** on every platform (see [privacy.md](privacy.md#consent-and-start-modes)), and no calendar is connected.
 4. **Background service**: installs a launchd agent (`io.github.pleed`) that starts pleed at login, and checks that it answers.
-5. **Browser extension**, the only part that needs you: setup lists the browsers it finds (Enter takes the marked one), copies the extension into a stable folder, opens that folder and prints the steps to load it (below). Then it shows a large 6-digit pairing code and waits up to 10 minutes for the extension to use it.
+5. **Browser extension**, the only part that needs you: setup copies the extension into a stable folder, opens that folder and prints the steps to load it (below) in your default browser, or in the first supported browser it finds. Other browsers it finds are named on one line with the command for them (`pleed extension open --browser <name>`); when it recognises none, it prints the steps for both kinds of browser. Then it shows a large 6-digit pairing code and waits up to 10 minutes for the extension to use it.
 6. **All set**: the result of every check `pleed doctor` makes and how to make a test call. Then setup opens the settings page in your browser: change the engine and model, language, your name, folders, file names and formats, recording per platform, and connect a calendar there.
 
 If a step fails, setup says why and offers to try again or skip it (type the number of your choice); the run always ends with the checks.

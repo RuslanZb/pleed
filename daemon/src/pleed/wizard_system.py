@@ -363,6 +363,24 @@ class RealSystem:
             browser, installed, lang, revealed=revealed, launched=launched, pair_step=False
         )
 
+    def generic_extension_steps(self, lang: str) -> list[tuple[str, list[str]]]:
+        """Both builds copied into place, with the steps for a typical browser of each family (Chrome,
+        Firefox: the temporary load works in every Firefox-family browser)."""
+        result = []
+        for browser_id in ("chrome", "firefox"):
+            browser = browsers.by_id(browser_id)
+            assert browser is not None
+            try:
+                installed = extension_install.install(browser.family, make_xpi=False)
+            except extension_install.BundleMissing:
+                raise SetupError(extension_install.bundle_missing_message(lang)) from None
+            except OSError as exc:
+                raise SetupError(extension_install.install_failed_message(exc, lang)) from None
+            result.append(
+                (browser.family, extension_install.steps(browser, installed, lang, pair_step=False))
+            )
+        return result
+
     def new_pairing_code(self) -> str:
         return PairingManager().new_code()
 
