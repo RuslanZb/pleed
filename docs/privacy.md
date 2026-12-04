@@ -6,7 +6,7 @@ pleed records other people's voices, so here is exactly what it keeps, where, fo
 
 ## What leaves your computer
 
-By default, nothing. pleed has no telemetry, no analytics, no accounts and no update check. Three things you can turn on send data out, each only to the place you chose:
+Nothing about you or your calls. pleed has no telemetry, no analytics, no accounts and no update check; the only request it makes on its own is the download of the signed Firefox extension described below. Three things you can turn on send data out, each only to the place you chose:
 
 | You configure | What is sent | To whom |
 |---|---|---|
@@ -14,7 +14,7 @@ By default, nothing. pleed has no telemetry, no analytics, no accounts and no up
 | A webhook (`hooks.webhook_url`) | a summary of each transcript and the full transcript as JSON | the address you set |
 | A calendar | nothing about your calls: pleed downloads the calendar feed every 10 minutes | your calendar provider |
 
-A run command (`hooks.run_command`) runs a program on your computer; what it does with the transcript is up to that program. Local engines download their model once (from Hugging Face; GigaAM from Sber's servers) and send nothing.
+A run command (`hooks.run_command`) runs a program on your computer; what it does with the transcript is up to that program. Local engines download their model once (from Hugging Face; GigaAM from Sber's servers) and send nothing. For a Firefox-family browser, `pleed setup`, `pleed extension` and the refresh after an update download the Mozilla-signed extension of their own version from the project's GitHub releases (only while the copy on disk is not that build); the request carries nothing but the version in its address, and GitHub sees it like any download (your IP address and the HTTP client's name).
 
 ## Inside your computer
 
@@ -33,7 +33,7 @@ A run command (`hooks.run_command`) runs a program on your computer; what it doe
 | Internal transcript | `sessions/<id>/transcript.json` in the data folder | not deleted automatically |
 | Your transcripts | the output folders you chose (default `~/pleed/transcripts`) | never deleted by pleed, not even by `pleed uninstall` |
 | Calendar copy | `calendar/<id>.json` in the data folder: events from 2 days back to 14 days ahead, with titles, times, invitees and up to 4000 characters of each text field | replaced at each sync; removed with the calendar |
-| Bundled extension | `extension/` in the data folder | replaced on each update |
+| Bundled extension | `extension/` in the data folder (with `pleed-signed.xpi`, the Mozilla-signed Firefox build, when one was downloaded) | replaced on each update |
 | Log | `daemon.log` in the data folder (written by the background service on macOS and Windows) | not rotated yet; delete it any time. It never contains keys, calendar addresses or webhook tokens. |
 | API keys, calendar addresses, webhook secrets | the system keychain (macOS Keychain, Windows Credential Manager), service `pleed` | until you remove them; `pleed uninstall` removes the engine keys and calendar addresses (a webhook secret you stored yourself stays) |
 | Recordings waiting to be sent | the browser's extension storage (IndexedDB), up to 500 MB, when the pleed program is not running | sent and removed when it is back |
