@@ -47,6 +47,8 @@ class Recording(_Section):
 class PlatformSettings(_Section):
     enabled: bool = True
     start: StartMode = "ask"
+    choose_recorder: bool = False
+    recorder_name: str = Field("pleed", min_length=1, max_length=24, pattern=r"^[^\x00-\x1f\x7f]+$")
     # Engine names for this platform's sessions, in order (same names as ``transcription.engines``);
     # unset (or empty) means the global ``transcription.engines``.
     engines: list[str] | None = None
