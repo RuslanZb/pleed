@@ -156,10 +156,14 @@ class RealSystem:
         return config.load() if config.path().exists() else config.Settings()
 
     def update_settings(self, change: Callable[[config.Settings], None]) -> config.Settings:
+        """Load, change, validate, save; nothing is written when nothing changed, so a hand-written
+        file keeps its comments and layout through a re-run."""
         settings = config.load()
+        before = settings.model_dump()
         change(settings)
         checked = config.Settings.model_validate(settings.model_dump())
-        config.save(checked)
+        if checked.model_dump() != before:
+            config.save(checked)
         return checked
 
     def load_progress(self) -> dict[str, Any] | None:

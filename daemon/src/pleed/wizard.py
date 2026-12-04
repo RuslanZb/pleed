@@ -3,10 +3,11 @@
 Two ways through the same steps. Express (a plain ``pleed setup``) asks nothing: it keeps whatever the
 settings already hold, takes the recommendation for this machine for the rest (engine and model,
 language ``auto``, default folder and formats, «ask» before recording, no calendar), downloads the
-model, installs the service, and leaves only the browser pairing to the person; at the end it opens
-the settings page, where every choice it skipped is made. ``pleed setup --custom`` is the full
-ten-step wizard that asks each question. ``--non-interactive`` answers like express without even the
-pairing prompts.
+model, installs the service and shows a pairing code: the person only types it into the extension.
+At the end it opens the settings page, where every choice it skipped is made. ``pleed setup
+--custom`` is the full ten-step wizard that asks each question. ``--non-interactive`` answers like
+express for scripts (no terminal needed, no settings page). Express and non-interactive never change
+a value the settings hold: not an empty output list, not the order of the engine list.
 
 The flow is a list of steps over two seams: ``System`` (everything that touches the machine: service,
 downloads, keychain, browsers, network) and ``UI`` (the screen, see ``wizard_ui``). Both are injected,
@@ -84,7 +85,7 @@ __all__ = [
 
 def run(system: System, ui: UI, options: Options) -> int:
     """Run the wizard; the process exit code (0 done, 1 a step failed or could not start, 130 stopped)."""
-    options.express = options.express and options.interactive  # express still asks for the pairing
+    options.express = options.express and options.interactive  # express is the terminal way
     existing = system.existing()
     try:
         settings = system.read_settings()
@@ -99,7 +100,7 @@ def run(system: System, ui: UI, options: Options) -> int:
         resolved = resolve_model(engine, options.model) if engine else options.model
         if resolved is None and engine is not None:
             message = unknown_model_text(t, engine, options.model)
-            if not options.interactive:
+            if not options.interactive or options.express:  # nobody would be asked: stop before a download
                 ui.status("fail", message)
                 return EXIT_USAGE
         elif resolved is not None:

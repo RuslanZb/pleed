@@ -354,11 +354,11 @@ def setup(
 ) -> None:
     """Set pleed up: the recommended engine and model, the background service, the browser extension.
 
-    Asks nothing but the browser pairing. It takes the recommendation for this machine
-    (language auto, transcripts in ~/pleed/transcripts as Markdown and JSON, «ask» before
-    recording, no calendar), downloads the model, installs the service, shows a pairing code,
-    and at the end opens the settings page, where all of these are changed.
-    --custom asks every question instead.
+    Asks nothing: you only type the pairing code it shows into the extension. It takes the
+    recommendation for this machine (language auto, transcripts in ~/pleed/transcripts as
+    Markdown and JSON, «ask» before recording, no calendar), downloads the model, installs the
+    service, and at the end opens the settings page, where all of these are changed.
+    --custom asks every question instead. Needs a terminal; scripts use --non-interactive.
 
     Run it again any time: it keeps your settings, keys and sessions, fills in only what is
     missing, and repairs the rest.
@@ -391,6 +391,15 @@ def setup(
         if not options.calendar_url:
             raise _fail("no calendar address on standard input; nothing was changed")
     options.express = options.interactive and not custom
+    if options.express and not _is_terminal():
+        # Express asks nothing, so without this check a script or an agent would download a model,
+        # install a login agent, open a browser tab on someone's screen and wait 10 minutes.
+        typer.echo(
+            "pleed: `pleed setup` runs in a terminal; for scripts use `pleed setup --non-interactive` "
+            "(see --help). Nothing was changed.",
+            err=True,
+        )
+        raise typer.Exit(wizard.EXIT_USAGE)
     code = wizard.run(_wizard_system(), RichUI(Console(highlight=False)), options)
     if code == wizard.EXIT_INTERRUPTED and _threads_left():
         # Ctrl-C during a download: huggingface_hub's worker pool would hold the process until the
@@ -410,6 +419,14 @@ def _threads_left() -> bool:
 
 
 _hard_exit = os._exit
+
+
+def _is_terminal() -> bool:
+    """Both standard input and output are a terminal: a person runs this."""
+    try:
+        return _stdin_is_tty() and sys.stdout.isatty()
+    except (AttributeError, ValueError):  # replaced or closed
+        return False
 
 
 def _stdin_is_tty() -> bool:

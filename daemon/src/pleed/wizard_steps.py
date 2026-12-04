@@ -17,6 +17,7 @@ from pleed.wizard_base import (
     CLOUD_PROVIDERS,
     DEFAULT_FILENAME,
     DEFAULT_FORMATS,
+    DOWNLOAD_HEADROOM_BYTES,
     ENGINE_ORDER,
     FORMAT_LABELS,
     LANGUAGE_CODE,
@@ -217,7 +218,22 @@ class Transcription(Step):
         a non-interactive run the configured engine. None: the person picks it in step 3."""
         if ctx.opt.engine is not None:
             return ctx.auto_means() if ctx.opt.engine == "auto" else ctx.opt.engine
-        return None if ctx.opt.interactive else cls._configured(ctx)
+        if ctx.opt.interactive and not ctx.opt.express:
+            return None
+        known, _ = cls._chain_engine(ctx)
+        return known or ctx.auto_means()
+
+    @staticmethod
+    def _chain_engine(ctx: Context) -> tuple[str | None, list[str]]:
+        """The first engine of the configured list this version has («auto» resolved), and the names
+        before it that it lacks (a newer pleed's engine, an engine package not installed, a typo)."""
+        unknown = []
+        for name in ctx.settings.transcription.engines or ["auto"]:
+            resolved = ctx.auto_means() if name == "auto" else name
+            if resolved in engines.registry:
+                return resolved, unknown
+            unknown.append(name)
+        return None, unknown
 
     def ask(self, ctx: Context) -> dict[str, Any]:
         t, ui, opt = ctx.t, ctx.ui, ctx.opt
@@ -226,6 +242,21 @@ class Transcription(Step):
         if current in ctx.unavailable:  # it failed to run or install: preselect the next engine
             current = next((n for n in self._names() if n not in ctx.unavailable), current)
         preset = None if opt.engine is None else ctx.auto_means() if opt.engine == "auto" else opt.engine
+        # Nobody answers: the configured list stays exactly as it is (never reordered or prepended);
+        # the first engine in it this version has is the one prepared.
+        keep_chain = quiet and preset is None and ctx.preserving
+        if keep_chain:
+            known, unknown = self._chain_engine(ctx)
+            names = ", ".join(unknown)
+            if known is None:
+                raise SetupError(
+                    t("transcription.no_known_engine", names=names),
+                    t("transcription.no_known_engine_fix"),
+                    suggest="change",
+                )
+            if unknown:
+                ui.status("warn", t("transcription.unknown_engines", names=names, engine=known))
+            current = known
         recommended = t("transcription.recommended", engine=ctx.rec.engine, reason=t(ctx.rec.reason))
         if self._installable(ctx, ctx.rec.engine):
             recommended += " " + t("transcription.rec_not_installed")
@@ -239,7 +270,7 @@ class Transcription(Step):
             if info.kind != "cloud":
                 for code in info.notes:  # what to know before using it (GigaAM: Russian only, size, weights)
                     ui.status("warn", t(f"engine.note.{code}"))
-                return {"engine": engine, "model": self._model(ctx, engine, quiet)}
+                return {"engine": engine, "model": self._model(ctx, engine, quiet), "keep_chain": keep_chain}
             provider = CLOUD_PROVIDERS.get(engine, engine)
             if preset is not None:  # chosen by a flag: no question, but still said plainly
                 ui.status("warn", t("transcription.privacy_note", provider=provider))
@@ -248,7 +279,8 @@ class Transcription(Step):
                 if not ui.confirm(t("transcription.privacy_q", provider=provider), False):
                     continue
             model = resolve_model(engine, opt.model) if opt.model else None  # no list: passed through
-            return {"engine": engine, "model": model, **self._key(ctx, engine, provider, quiet)}
+            key = self._key(ctx, engine, provider, quiet)
+            return {"engine": engine, "model": model, "keep_chain": keep_chain, **key}
 
     @staticmethod
     def _names() -> list[str]:
@@ -292,8 +324,12 @@ class Transcription(Step):
         if ctx.opt.model and flag is None:  # not for this engine: say so and ask (or recommend)
             ctx.ui.status("warn", unknown_model_text(t, engine, ctx.opt.model))
         default = flag or current or suggested
-        if quiet and ctx.mode in ("keep", "continue") and not flag:
-            return current  # keeping: never add a model the user did not set (None: the engine's default)
+        # Keeping a finished setup: never add a model the user did not set (None: the engine's default).
+        # A step that never finished (a failed download) still gets the model recommended here.
+        saved = bool(ctx.settings.transcription.options.get(engine))
+        keeping = ctx.mode == "keep" or self.id in ctx.finished_before or saved
+        if quiet and keeping and not flag:
+            return current
         if flag or quiet or not MODELS.get(engine):
             return default
         choices = []
@@ -391,7 +427,10 @@ class Transcription(Step):
             ui.status("ok", t(ready, model=label))
         else:
             outcome = self._download(ctx, answers, engine, options, label, model_info)
-        ctx.update(lambda s: self._save(ctx, s, engine, options))
+            if outcome == "failed":  # not started (no room): nothing saved, a re-run picks it up
+                return outcome
+        keep_chain = bool(answers.get("keep_chain"))
+        ctx.update(lambda s: self._save(ctx, s, engine, options, keep_chain))
         ui.status("ok", t("transcription.saved", engine=engine, model=label))
         return outcome
 
@@ -478,6 +517,17 @@ class Transcription(Step):
     ) -> Outcome:
         t, ui = ctx.t, ctx.ui
         size = size_text(model_info.size_mb, t) if model_info else "?"
+        if ctx.opt.express and model_info:  # nobody confirms the download: do not start what cannot fit
+            needed = model_info.size_mb * 1_000_000 + DOWNLOAD_HEADROOM_BYTES
+            if ctx.machine.free_disk < needed:
+                missing = size_text(max(1, -(-(needed - ctx.machine.free_disk) // 1_000_000)), t)
+                free = size_text(ctx.machine.free_disk // 1_000_000, t)
+                ui.status(
+                    "fail",
+                    t("transcription.disk_short", model=label, size=size, free=free, missing=missing),
+                    t("transcription.disk_short_fix", engine=engine),
+                )
+                return "failed"
         if model_info and ctx.machine.free_disk < model_info.size_mb * 1_000_000 + LOW_DISK_BYTES // 2:
             ui.status("warn", t("transcription.disk_tight", size=size))
         wanted = True
@@ -504,11 +554,18 @@ class Transcription(Step):
         ui.status("ok", t("transcription.model_ready", model=label))
         return "ok"
 
-    def _save(self, ctx: Context, settings: config.Settings, engine: str, options: dict[str, Any]) -> None:
+    def _save(
+        self,
+        ctx: Context,
+        settings: config.Settings,
+        engine: str,
+        options: dict[str, Any],
+        keep_chain: bool = False,
+    ) -> None:
         tr = settings.transcription
         chain = tr.engines or ["auto"]
         first = ctx.auto_means() if chain[0] == "auto" else chain[0]
-        if first != engine:  # «auto» that already means this engine stays «auto»
+        if first != engine and not keep_chain:  # «auto» that already means this engine stays «auto»
             tr.engines = chain_with_first(chain, engine, ctx.auto_means())
         if options:
             tr.options = {**tr.options, engine: options}
@@ -581,8 +638,12 @@ class Outputs(Step):
         uniform = len({o.dir for o in outs}) <= 1 and len({o.filename for o in outs}) <= 1
         folder = outs[0].dir if outs else str(paths.default_output_dir())
         template = outs[0].filename if outs else DEFAULT_FILENAME
-        types = [o.type for o in outs] or list(DEFAULT_FORMATS)
         quiet = ctx.quiet(self.id)
+        # No outputs at all is a choice the settings page offers (a webhook-only setup): it stays.
+        off = not outs and quiet and ctx.preserving and opt.formats is None
+        types = [] if off else [o.type for o in outs] or list(DEFAULT_FORMATS)
+        if off:
+            folder = None
         sample = sample_transcript(t("outputs.sample_title"))
         if not uniform:  # different folders or names per format: only the settings page edits them
             template = None
@@ -655,6 +716,9 @@ class Outputs(Step):
             settings.outputs = kept + added
 
         ctx.update(save)
+        if not ctx.settings.outputs:
+            ui.status("ok", t("outputs.off"))
+            return "ok"
         shown_folder = (
             home_short(folder) if folder else ", ".join(dict.fromkeys(o.dir for o in ctx.settings.outputs))
         )

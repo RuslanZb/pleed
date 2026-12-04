@@ -220,7 +220,7 @@ Host in Chrome (the owner creates the Telemost call and copies its `/j/<digits>`
 |---|---|---|---|---|---|---|---|---|
 | 2026-12-04 (run 1) | Zen | not recorded | not graded (speakers attributed right when read) | not graded | not graded | not measured | not recorded | Leaving and rejoining the call merged into one transcript. |
 | 2026-12-04 18:58–19:02 (run 2) | Zen | not recorded | 16/16 guest phrases (100 %), bot guests Anna and Boris | 0 | 1.0 | not measured | not recorded | A page reload mid-call merged into one transcript. The first ~70 s were missing: recording started late because the extension's host permissions were not granted after an update (fixed since: the popup shows a card asking for them). Recall not graded. |
-| Chrome | | | | | | | | not run |
+| not run | Chrome | | | | | | | |
 
 ### Discord
 
@@ -254,7 +254,7 @@ Give B the server nickname «Анна». B talks the wav (it loops); A reads the
 | Date | Browser | Close code (D5) | Guests right speaker % | Owner misattributed | Coverage | Selectors pinned (D6) | Default avatar (D7) | Deafen (D8) | Resume shape (D9) | ICE failed (D11) | Switch order (D14) | DM op 0 (D16) | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-04 | Zen | not run | 100 % (attribution) | not graded | not graded | not recorded | not run | not run | not run | not run | not run | not run | PASS, the owner and a second account: a track per person, attribution 100 %, a leave and rejoin merged into one transcript (`join 1`, D3). |
-| Chrome | | | | | | | | | | | | | not run |
+| not run | Chrome | | | | | | | | | | | | |
 
 ### Zoom
 

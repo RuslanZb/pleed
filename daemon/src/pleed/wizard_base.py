@@ -43,6 +43,10 @@ EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 PROGRESS_FILE = "setup.json"
 SMALL_RAM_BYTES = 12 * 1024**3  # below it a CPU machine gets the small model
 LOW_DISK_BYTES = 4 * 1024**3
+# Express never starts a model download unless the model plus this much stays free: the Hugging Face
+# client only warns about space, and a disk filled to zero breaks other programs (and leaves a partial
+# blob in the cache).
+DOWNLOAD_HEADROOM_BYTES = 512 * 1024**2
 DEFAULT_FILENAME = config.OutputSettings.model_fields["filename"].default
 DEFAULT_FORMATS = ("markdown", "json")
 FORMAT_LABELS = {
@@ -438,6 +442,12 @@ class Context:
         if not self.opt.interactive or self.opt.express or self.mode == "keep":
             return True
         return self.mode == "continue" and step_id in self.finished_before
+
+    @property
+    def preserving(self) -> bool:
+        """No person answers the questions (express or non-interactive): quiet answers must keep every
+        value the settings hold, even an empty output list or an engine name this version lacks."""
+        return self.opt.express or not self.opt.interactive
 
     def choose(self, prompt: str, choices: Sequence[Choice], default: str) -> str:
         """A numbered menu whose input line says, in the wizard's language, to type a number."""

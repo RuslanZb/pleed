@@ -118,8 +118,11 @@ class FakeSystem:
 
     def update_settings(self, change) -> config.Settings:
         settings = config.load()
+        before = settings.model_dump()
         change(settings)
-        config.save(config.Settings.model_validate(settings.model_dump()))
+        checked = config.Settings.model_validate(settings.model_dump())
+        if checked.model_dump() != before:  # like RealSystem: no change, no rewrite
+            config.save(checked)
         return config.load()
 
     def load_progress(self) -> dict | None:
@@ -1727,6 +1730,7 @@ def test_menus_say_type_a_number_and_show_no_cursor():
 
 
 def test_setup_cli_runs_express_by_default_and_the_full_wizard_with_custom(monkeypatch):
+    monkeypatch.setattr(cli, "_is_terminal", lambda: True)
     express_system = FakeSystem()
     monkeypatch.setattr(cli, "_wizard_system", lambda: express_system)
     result = CliRunner().invoke(cli.app, ["setup", "--lang", "en"], input="")
@@ -1840,3 +1844,158 @@ def test_several_other_browsers_are_listed_with_their_ids():
     flat = " ".join(out.split())
     assert "Other browsers found: Chrome (chrome), Arc (arc)" in flat
     assert "pleed extension open --browser <name>" in flat
+
+
+# ---- review round: express keeps what is there -------------------------------------------------
+
+
+def finished_install(system: FakeSystem) -> None:
+    wizard.write_progress({"completed": list(wizard.STEPS), "finished": True})
+    system.service_state = "running"
+    system.paired = 1
+
+
+@pytest.mark.parametrize("how", ["express", "non-interactive"])
+def test_quiet_runs_keep_outputs_turned_off(how):
+    settings = config.load()
+    settings.outputs = []  # the settings page lets a webhook-only user remove every destination
+    config.save(settings)
+    before = config.path().read_bytes()
+    system = FakeSystem()
+    system.engines["mlx-whisper"] = EngineStatus(True, "", True)
+    finished_install(system)
+    if how == "express":
+        code, out, _, prompts = express(system, [])
+        assert prompts == []
+    else:
+        code, out, _ = run(system, [], interactive=False)
+    assert code == 0, out
+    assert config.load().outputs == []
+    assert config.path().read_bytes() == before
+    assert system.dirs == []  # no folder made for outputs that are off
+
+
+@pytest.mark.parametrize("how", ["express", "non-interactive"])
+def test_quiet_runs_never_reorder_the_engine_list(how):
+    settings = config.load()
+    settings.transcription.engines = ["whisperx-future", "faster-whisper"]
+    settings.transcription.options = {"faster-whisper": {"model": "medium"}}
+    config.save(settings)
+    before = config.path().read_bytes()
+    system = FakeSystem()
+    system.engines["faster-whisper"] = EngineStatus(True, "", True)
+    finished_install(system)
+    if how == "express":
+        code, out, _, prompts = express(system, [])
+        assert prompts == []
+    else:
+        code, out, _ = run(system, [], interactive=False)
+    assert code == 0, out
+    assert config.path().read_bytes() == before
+    flat = " ".join(out.split())
+    assert "whisperx-future" in flat  # said, not silently dropped
+    assert "faster-whisper" in flat
+
+
+def test_express_with_only_unknown_engines_changes_nothing_and_says_so():
+    settings = config.load()
+    settings.transcription.engines = ["whisperx-future"]
+    config.save(settings)
+    before = config.path().read_bytes()
+    system = FakeSystem()
+    finished_install(system)
+    code, out, _, prompts = express(system, ["skip"])  # the recovery menu: skip
+    assert code == 1
+    assert [section for section, _ in prompts] == ["Transcription"]
+    assert config.path().read_bytes() == before
+    assert system.prepared == []
+    assert "pleed settings" in " ".join(out.split())
+
+
+INTEL_8GB = Machine("macOS", "15.6", "x86_64", "darwin-x86_64", "3.12.8", 8 * 1024**3, False, 200 * 1024**3)
+
+
+def test_rerun_after_a_failed_download_takes_the_model_recommended_here():
+    system = FakeSystem(INTEL_8GB)
+    system.prepare_failures = [OSError("network unreachable")]
+    code, out, _, _ = express(system, ["skip"])  # the download fails: skip it
+    assert code == 1, out
+    assert system.prepared == []
+    code, out, _, prompts = express(system, [])
+    assert code == 0, out
+    assert prompts == []
+    assert system.prepared == [("faster-whisper", {"model": "small"})]  # not faster-whisper's own default
+    assert config.load().transcription.options["faster-whisper"] == {"model": "small"}
+
+
+def test_express_does_not_start_a_download_that_cannot_fit():
+    short = Machine("macOS", "26.1", "arm64", "darwin-arm64", "3.12.8", 32 * 1024**3, False, 1 * 1024**3)
+    system = FakeSystem(short)
+    code, out, _, prompts = express(system, [])
+    assert prompts == []
+    assert system.prepared == []
+    flat = " ".join(out.split())
+    assert "not enough free disk" in flat
+    assert "pleed setup --custom" in flat  # or a smaller model on the settings page
+    assert system.paired == 1  # the rest went on: pairing still happened
+    assert "not finished: Transcription" in flat
+    assert code == 1
+
+
+def test_a_run_that_changes_nothing_does_not_rewrite_the_settings_file():
+    config.path().parent.mkdir(parents=True, exist_ok=True)
+    config.path().write_text('# my notes about pleed\n[general]\nown_name = "Kept Name"  # shown on my mic\n')
+    before = config.path().read_bytes()
+    system = FakeSystem()
+    system.engines["mlx-whisper"] = EngineStatus(True, "", True)
+    finished_install(system)
+    code, out, _, _ = express(system, [])
+    assert code == 0, out
+    assert config.path().read_bytes() == before  # comments and layout kept
+
+
+def test_real_system_saves_only_a_real_change():
+    config.path().parent.mkdir(parents=True, exist_ok=True)
+    config.path().write_text('# hand-written\n[general]\nown_name = "Kept"\n')
+    before = config.path().read_bytes()
+    real = wizard_system.RealSystem()
+    real.update_settings(lambda s: None)
+    real.update_settings(lambda s: setattr(s.general, "own_name", "Kept"))
+    assert config.path().read_bytes() == before
+    real.update_settings(lambda s: setattr(s.general, "own_name", "New"))
+    assert config.load().general.own_name == "New"
+
+
+def test_plain_setup_without_a_terminal_refuses_and_changes_nothing(fake_cli_system, monkeypatch):
+    monkeypatch.setattr(cli, "_is_terminal", lambda: False)
+    result = CliRunner().invoke(cli.app, ["setup", "--lang", "en"], input="")
+    assert result.exit_code == 2
+    assert "--non-interactive" in result.output
+    assert not config.path().exists()
+    assert fake_cli_system.service_installs == 0 and fake_cli_system.settings_opened == 0
+
+
+def test_express_catches_a_model_typo_before_anything_downloads():
+    system = FakeSystem()
+    code, out, _, _ = express(system, [], model="larg")
+    assert code == wizard.EXIT_USAGE
+    assert system.prepared == []
+    assert "unknown model" in out
+
+
+NVIDIA_LINUX = Machine("Linux", "6.8", "x86_64", "linux-x86_64", "3.12.8", 64 * 1024**3, True, 10**12)
+
+
+@pytest.mark.parametrize("case", ["intel", "nvidia", "cloud-key-stored"])
+def test_express_asks_nothing_on_other_machines_and_engines(case):
+    system = FakeSystem({"intel": INTEL_8GB, "nvidia": NVIDIA_LINUX}.get(case, APPLE))
+    if case == "cloud-key-stored":
+        settings = config.load()
+        settings.transcription.engines = ["openai"]
+        config.save(settings)
+        secrets.set("openai", "sk-stored")
+    code, out, remaining, prompts = express(system, [])
+    assert code == 0, out
+    assert prompts == []
+    assert system.paired == 1
+    assert system.verified == []  # nothing sent to a cloud without asking

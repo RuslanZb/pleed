@@ -338,6 +338,25 @@ _EN: dict[str, str] = {
     "extension.generic_chromium": "Chromium family: Chrome, Edge, Brave, Arc, Vivaldi, Opera, Yandex Browser",
     "extension.generic_firefox": "Firefox family: Firefox, Zen, LibreWolf, Floorp",
     "extension.paired_any": "Browser paired. pleed is ready for your next call.",
+    "transcription.unknown_engines": (
+        "this version has no engine named {names}; it uses the next one in your list, {engine} (your "
+        "list stays as it is)"
+    ),
+    "transcription.no_known_engine": (
+        "this version has none of the engines in your list ({names}); your list stays as it is"
+    ),
+    "transcription.no_known_engine_fix": (
+        "pick an engine on the settings page (`pleed settings`), or choose “Answer differently”"
+    ),
+    "transcription.disk_short": (
+        "not enough free disk for {model} ({size}): {free} free, {missing} more needed; not downloaded"
+    ),
+    "transcription.disk_short_fix": (
+        "free some space and run `pleed setup` again, or pick a smaller model on the settings page or"
+        " with `pleed setup --custom`; the model can also download later: `pleed engines test "
+        "{engine}`"
+    ),
+    "outputs.off": "no transcript files: every output is turned off (the settings page turns them on)",
 }
 
 _RU: dict[str, str] = {
@@ -660,6 +679,25 @@ _RU: dict[str, str] = {
     ),
     "extension.generic_firefox": "Семейство Firefox: Firefox, Zen, LibreWolf, Floorp",
     "extension.paired_any": "Браузер подключён. pleed готов к следующему созвону.",
+    "transcription.unknown_engines": (
+        "в этой версии нет движка {names}; используется следующий из вашего списка, {engine} (список "
+        "остаётся как есть)"
+    ),
+    "transcription.no_known_engine": (
+        "в этой версии нет ни одного движка из вашего списка ({names}); список остаётся как есть"
+    ),
+    "transcription.no_known_engine_fix": (
+        "выберите движок на странице настроек (`pleed settings`) или «Ответить иначе»"
+    ),
+    "transcription.disk_short": (
+        "мало места на диске для {model} ({size}): свободно {free}, нужно ещё {missing}; не скачано"
+    ),
+    "transcription.disk_short_fix": (
+        "освободите место и снова запустите `pleed setup` или выберите модель поменьше на странице "
+        "настроек или через `pleed setup --custom`; скачать модель можно и потом: `pleed engines test"
+        " {engine}`"
+    ),
+    "outputs.off": "файлы расшифровок не пишутся: все выходы выключены (их включает страница настроек)",
 }
 
 TEXT: dict[str, dict[str, str]] = {"en": _EN, "ru": _RU}
