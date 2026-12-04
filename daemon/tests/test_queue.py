@@ -1,0 +1,627 @@
+"""Job queue: queueing is compare-and-set, restart-safe, one runner call per session."""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import shutil
+import signal
+import sys
+import threading
+import time
+
+import pytest
+
+from pleed.queue import (
+    _PIPELINE_ARGV,
+    KILL_WAIT_S,
+    JobQueue,
+    NotRetryable,
+    RunResult,
+    _command,
+    subprocess_runner,
+)
+from pleed.store import SessionStore, UnknownSession
+
+T0 = 1_796_292_930_000
+NOW = 1_800_000_000_000
+LATER = NOW + 10_000_000  # far past every quiet threshold
+SID = "meet-20261203T101530-k3x7"
+SID2 = "meet-20261203T102130-bbbb"
+
+
+def start_event(sid, started_at=T0, code="abc-defg-hij"):
+    return {
+        "type": "session_start",
+        "protocol": 1,
+        "session": sid,
+        "platform": "meet",
+        "meeting_code": code,
+        "title": "Weekly",
+        "url": "https://meet.example.test/x",
+        "started_at": started_at,
+        "ext_version": "0.1.0",
+        "browser": "chrome/120",
+    }
+
+
+def make_session(store, sid, *, started_at=T0, code="abc-defg-hij"):
+    store.append_events(sid, [start_event(sid, started_at, code)], now_ms=NOW)
+    store.put_chunk(sid, "lane0", 0, started_at, b"AUDIO", now_ms=NOW)
+    store.append_events(sid, [{"type": "session_end", "t": started_at, "reason": "left"}], now_ms=NOW)
+    return sid
+
+
+class Runner:
+    def __init__(self, result=None):
+        self.calls = []
+        self.result = result or RunResult(ok=True, outputs=["out.md", "out.json"], error=None)
+
+    def __call__(self, session_dir):
+        self.calls.append(session_dir)
+        return self.result
+
+
+@pytest.fixture
+def store(tmp_path) -> SessionStore:
+    return SessionStore(tmp_path / "sessions")
+
+
+# --- tick ---------------------------------------------------------------------------------
+
+
+def test_tick_runs_candidates_once(store):
+    make_session(store, SID)
+    runner = Runner()
+    queue = JobQueue(store, runner)
+    queue.tick(LATER)
+    queue.tick(LATER + 5000)
+    assert runner.calls == [store.root / SID]
+    info = store.get(SID)
+    assert info.state == "done"
+    assert info.outputs == ["out.md", "out.json"]
+    assert info.error is None
+
+
+def test_done_records_the_queue_clock_in_done_at(store):
+    make_session(store, SID)
+    JobQueue(store, Runner(), clock=lambda: LATER + 123).tick(LATER)
+    assert store.get(SID).done_at == LATER + 123
+
+
+def test_failed_job_has_no_done_at(store):
+    make_session(store, SID)
+    JobQueue(store, Runner(RunResult(ok=False, error="x")), clock=lambda: LATER).tick(LATER)
+    assert store.get(SID).done_at is None
+
+
+def test_tick_waits_for_the_quiet_period(store):
+    make_session(store, SID)
+    runner = Runner()
+    JobQueue(store, runner).tick(NOW + 60_000)
+    assert runner.calls == []
+    assert store.get(SID).state == "ended"
+
+
+def test_tick_runs_oldest_first(store):
+    make_session(store, SID, started_at=T0 + 500, code="b")
+    make_session(store, SID2, started_at=T0, code="a")
+    runner = Runner()
+    JobQueue(store, runner).tick(LATER)
+    assert runner.calls == [store.root / SID2, store.root / SID]
+
+
+def test_failed_job_keeps_session_and_reason(store):
+    make_session(store, SID)
+    runner = Runner(RunResult(ok=False, outputs=[], error="engine exploded"))
+    queue = JobQueue(store, runner)
+    queue.tick(LATER)
+    queue.tick(LATER + 5000)
+    info = store.get(SID)
+    assert info.state == "failed"
+    assert info.error == "engine exploded"
+    assert len(runner.calls) == 1  # failed sessions are not rerun by themselves
+    assert (store.root / SID / "events.jsonl").is_file()
+
+
+def test_runner_exception_becomes_a_failed_job(store):
+    make_session(store, SID)
+
+    def boom(session_dir):
+        raise RuntimeError("kaput")
+
+    JobQueue(store, boom).tick(LATER)
+    info = store.get(SID)
+    assert info.state == "failed"
+    assert "kaput" in info.error
+
+
+def test_error_is_clipped_to_the_last_2_kb(store):
+    make_session(store, SID)
+    runner = Runner(RunResult(ok=False, outputs=[], error="a" * 5000 + "TAIL"))
+    JobQueue(store, runner).tick(LATER)
+    error = store.get(SID).error
+    assert len(error.encode()) <= 2048
+    assert error.endswith("TAIL")
+
+
+def test_candidate_reopened_before_queueing_is_not_run(store):
+    make_session(store, SID)
+
+    class Reopening(SessionStore):
+        def finished_candidates(self, now_ms):
+            found = super().finished_candidates(now_ms)
+            for sid in found:  # a rejoin reopens it right after the candidate list was made
+                self.set_state(sid, "recording")
+            return found
+
+    racing = Reopening(store.root)
+    runner = Runner()
+    JobQueue(racing, runner).tick(LATER)
+    assert runner.calls == []
+    assert racing.get(SID).state == "recording"
+
+
+def test_session_taken_between_queued_and_processing_is_not_run(store):
+    make_session(store, SID)
+
+    class Stealing(SessionStore):
+        def set_state(self, sid, state, *, expect=None, **meta):
+            ok = super().set_state(sid, state, expect=expect, **meta)
+            if state == "queued" and ok:  # someone reopens it after it was queued
+                super().set_state(sid, "recording")
+            return ok
+
+    racing = Stealing(store.root)
+    runner = Runner()
+    JobQueue(racing, runner).tick(LATER)
+    assert runner.calls == []
+    assert racing.get(SID).state == "recording"
+
+
+# --- restart safety -----------------------------------------------------------------------
+
+
+def test_processing_on_start_requeued(store):
+    make_session(store, SID)
+    store.set_state(SID, "processing")
+    runner = Runner()
+    queue = JobQueue(store, runner)
+    assert store.get(SID).state == "queued"
+    queue.tick(NOW)  # not even a candidate by time: it is simply queued
+    assert runner.calls == [store.root / SID]
+    assert store.get(SID).state == "done"
+
+
+def test_start_also_requeues_processing(store):
+    make_session(store, SID)
+    runner = Runner()
+    queue = JobQueue(store, runner)
+    store.set_state(SID, "processing")  # left over from a crashed predecessor
+    queue.start()
+    try:
+        wait_for(lambda: store.get(SID).state == "done")
+    finally:
+        queue.stop()
+    assert len(runner.calls) == 1
+
+
+# --- retry --------------------------------------------------------------------------------
+
+
+def test_retry_failed(store):
+    make_session(store, SID)
+    runner = Runner(RunResult(ok=False, outputs=[], error="nope"))
+    queue = JobQueue(store, runner)
+    queue.tick(LATER)
+    assert store.get(SID).state == "failed"
+    queue.retry(SID)
+    info = store.get(SID)
+    assert (info.state, info.error) == ("queued", None)
+    runner.result = RunResult(ok=True, outputs=["x.md"], error=None)
+    queue.tick(LATER + 5000)
+    assert store.get(SID).state == "done"
+    assert len(runner.calls) == 2
+
+
+def test_retry_done_reprocesses_and_clears_done_at(store):
+    make_session(store, SID)
+    runner = Runner()
+    queue = JobQueue(store, runner, clock=lambda: LATER)
+    queue.tick(LATER)
+    assert store.get(SID).done_at == LATER
+    queue.retry(SID)
+    info = store.get(SID)
+    assert (info.state, info.done_at) == ("queued", None)
+
+
+def test_retry_done_refuses_when_audio_was_removed(store):
+    make_session(store, SID)
+    queue = JobQueue(store, Runner())
+    queue.tick(LATER)
+    shutil.rmtree(store.root / SID / "streams")
+    with pytest.raises(NotRetryable, match="audio already removed"):
+        queue.retry(SID)
+    assert store.get(SID).state == "done"
+
+
+def test_retry_done_refuses_when_streams_hold_no_audio(store):
+    make_session(store, SID)
+    queue = JobQueue(store, Runner())
+    queue.tick(LATER)
+    for webm in (store.root / SID / "streams").glob("*.webm"):
+        webm.unlink()
+    with pytest.raises(NotRetryable, match="audio already removed"):
+        queue.retry(SID)
+
+
+def test_retry_failed_does_not_need_audio_check_to_pass_when_audio_is_there(store):
+    make_session(store, SID)
+    queue = JobQueue(store, Runner(RunResult(ok=False, error="x")))
+    queue.tick(LATER)
+    queue.retry(SID)
+    assert store.get(SID).state == "queued"
+
+
+@pytest.mark.parametrize("state", ["recording", "ended", "queued", "processing"])
+def test_retry_refuses_other_states(store, state):
+    make_session(store, SID)
+    queue = JobQueue(store, Runner())  # built first: a processing session would be requeued
+    store.set_state(SID, state)
+    with pytest.raises(NotRetryable):
+        queue.retry(SID)
+    assert issubclass(NotRetryable, ValueError)
+    assert store.get(SID).state == state
+
+
+def test_retry_unknown_session(store):
+    with pytest.raises(UnknownSession):
+        JobQueue(store, Runner()).retry(SID)
+
+
+# --- threads ------------------------------------------------------------------------------
+
+
+def wait_for(cond, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return
+        time.sleep(0.01)
+    raise AssertionError("condition not reached")
+
+
+def test_background_thread_ticks_and_stops_cleanly(store):
+    make_session(store, SID)
+    runner = Runner()
+    queue = JobQueue(store, runner, clock=lambda: LATER, interval_s=0.01)
+    queue.start()
+    try:
+        wait_for(lambda: store.get(SID).state == "done")
+    finally:
+        queue.stop()
+    assert len(runner.calls) == 1
+    assert not [t for t in threading.enumerate() if t.name.startswith("pleed-queue")]
+    queue.stop()  # idempotent
+
+
+def test_concurrency_limits_parallel_jobs(store):
+    for sid, code in ((SID, "a"), (SID2, "b")):
+        make_session(store, sid, code=code)
+    gate = threading.Event()
+    running = []
+    peak = []
+    lock = threading.Lock()
+
+    def runner(session_dir):
+        with lock:
+            running.append(session_dir)
+            peak.append(len(running))
+        gate.wait(5)
+        with lock:
+            running.remove(session_dir)
+        return RunResult(ok=True, outputs=[], error=None)
+
+    queue = JobQueue(store, runner, concurrency=2, clock=lambda: LATER, interval_s=0.01)
+    queue.start()
+    try:
+        wait_for(lambda: len(running) == 2)
+        gate.set()
+        wait_for(lambda: all(store.get(s).state == "done" for s in (SID, SID2)))
+    finally:
+        gate.set()
+        queue.stop()
+    assert max(peak) == 2
+
+
+def test_concurrency_one_runs_jobs_one_at_a_time(store):
+    for sid, code in ((SID, "a"), (SID2, "b")):
+        make_session(store, sid, code=code)
+    active = []
+    peak = []
+    lock = threading.Lock()
+
+    def runner(session_dir):
+        with lock:
+            active.append(1)
+            peak.append(len(active))
+        time.sleep(0.05)
+        with lock:
+            active.pop()
+        return RunResult(ok=True, outputs=[], error=None)
+
+    queue = JobQueue(store, runner, concurrency=1, clock=lambda: LATER, interval_s=0.01)
+    queue.start()
+    try:
+        wait_for(lambda: all(store.get(s).state == "done" for s in (SID, SID2)))
+    finally:
+        queue.stop()
+    assert max(peak) == 1
+
+
+# --- subprocess runner --------------------------------------------------------------------
+
+
+def run(tmp_path, code, **kw):
+    return subprocess_runner(tmp_path, argv=[sys.executable, "-c", code], **kw)
+
+
+def test_subprocess_runner_parses_the_last_json_line(tmp_path):
+    code = (
+        "import json,sys\n"
+        "print('progress...')\n"
+        "print(json.dumps({'outputs': ['a.md', 'a.json'], 'error': None}))\n"
+    )
+    result = run(tmp_path, code)
+    assert result == RunResult(ok=True, outputs=["a.md", "a.json"], error=None)
+
+
+def test_subprocess_runner_passes_the_session_dir_last(tmp_path):
+    code = "import json,sys; print(json.dumps({'outputs': [sys.argv[-1]], 'error': None}))"
+    assert run(tmp_path, code).outputs == [str(tmp_path)]
+
+
+def test_subprocess_runner_nonzero_exit_is_failure_with_stderr(tmp_path):
+    code = "import sys; sys.stderr.write('x' * 5000 + 'BOOM'); sys.exit(3)"
+    result = run(tmp_path, code)
+    assert result.ok is False
+    assert result.outputs == []
+    assert len(result.error.encode()) <= 2048
+    assert "BOOM" in result.error and "pipeline.log" in result.error  # the reason, and where the rest is
+    assert (tmp_path / "pipeline.log").read_text().endswith("BOOM")
+
+
+def test_subprocess_runner_unparsable_output_is_failure(tmp_path):
+    code = "import sys; print('not json'); sys.stderr.write('warn: odd')"
+    result = run(tmp_path, code)
+    assert result.ok is False
+    assert "warn: odd" in result.error
+
+
+def test_subprocess_runner_reported_error_is_failure(tmp_path):
+    code = "import json; print(json.dumps({'outputs': [], 'error': 'engine missing'}))"
+    result = run(tmp_path, code)
+    assert result.ok is False
+    assert "engine missing" in result.error
+
+
+def test_subprocess_runner_failure_without_stderr_still_has_a_reason(tmp_path):
+    result = run(tmp_path, "import sys; sys.exit(2)")
+    assert result.ok is False
+    assert result.error
+    assert not (tmp_path / "pipeline.log").exists()
+
+
+def test_subprocess_runner_success_leaves_no_stale_log(tmp_path):
+    (tmp_path / "pipeline.log").write_text("old failure")
+    code = (
+        "import json, sys; sys.stderr.write('INFO fine'); print(json.dumps({'outputs': [], 'error': None}))"
+    )
+    assert run(tmp_path, code).ok
+    assert not (tmp_path / "pipeline.log").exists()
+
+
+def test_subprocess_runner_timeout(tmp_path):
+    result = run(tmp_path, "import time; time.sleep(30)", timeout=0.5)
+    assert result == RunResult(ok=False, outputs=[], error="timeout")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_subprocess_runner_timeout_kills_grandchildren(tmp_path):
+    pid_file = tmp_path / "grandchild.pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(g.pid))\n"
+        "time.sleep(30)\n"
+    )
+    started = time.monotonic()
+    try:
+        result = run(tmp_path, code, timeout=2)
+        assert result == RunResult(ok=False, outputs=[], error="timeout")
+        assert time.monotonic() - started < 15  # not held up by the grandchild's open pipes
+        grandchild = int(pid_file.read_text())
+
+        def gone():
+            try:
+                os.kill(grandchild, 0)
+            except ProcessLookupError:
+                return True
+            return False
+
+        wait_for(gone)
+    finally:
+        if pid_file.exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+
+
+def pid_gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+SLEEPER = (
+    "import os, subprocess, sys, time\n"
+    "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "open(os.path.join(sys.argv[1], 'child.pid'), 'w').write(f'{os.getpid()} {g.pid}')\n"
+    "time.sleep(60)\n"
+)
+
+
+def sleeping_runner(session_dir):
+    return subprocess_runner(session_dir, argv=[sys.executable, "-c", SLEEPER])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_stop_kills_running_pipelines_and_the_session_runs_again_after_a_restart(store):
+    make_session(store, SID)
+    pid_file = store.root / SID / "child.pid"
+    queue = JobQueue(store, sleeping_runner, clock=lambda: LATER, interval_s=0.01)
+    queue.start()
+    pids = []
+    try:
+        wait_for(lambda: store.get(SID).state == "processing" and pid_file.exists() and pid_file.read_text())
+        pids = [int(p) for p in pid_file.read_text().split()]
+        started = time.monotonic()
+        queue.stop(grace_s=0.2)
+        assert time.monotonic() - started < KILL_WAIT_S + 2  # bounded, not the 4 h job timeout
+    finally:
+        for pid in pids:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+    assert all(pid_gone(pid) for pid in pids)  # the pipeline and its grandchild: no orphan
+    assert store.get(SID).state == "processing"  # not recorded as failed
+    assert store.get(SID).error is None
+    JobQueue(store, Runner())  # the next start
+    assert store.get(SID).state == "queued"
+
+
+def test_stop_lets_a_job_finish_within_the_grace(store):
+    make_session(store, SID)
+
+    def slow(session_dir):
+        time.sleep(0.4)
+        return RunResult(ok=True, outputs=["a.md"])
+
+    queue = JobQueue(store, slow, clock=lambda: LATER, interval_s=0.01)
+    queue.start()
+    wait_for(lambda: store.get(SID).state == "processing")
+    queue.stop(grace_s=10)
+    assert store.get(SID).state == "done"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_subprocess_runner_kills_its_child_when_interrupted(tmp_path):
+    pid_file = tmp_path / "child.pid"
+    code = f"import os, time; open({str(pid_file)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    main = threading.get_ident()
+    assert main == threading.main_thread().ident  # the interrupt below must land in this thread
+
+    def interrupt_when_started():
+        wait_for(lambda: pid_file.exists() and pid_file.read_text())
+        signal.pthread_kill(main, signal.SIGINT)
+
+    helper = threading.Thread(target=interrupt_when_started)
+    helper.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run(tmp_path, code, timeout=60)
+    finally:
+        helper.join()
+    child = int(pid_file.read_text())
+    try:
+        wait_for(lambda: pid_gone(child))
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGKILL)
+
+
+def test_subprocess_runner_nonzero_exit_uses_the_printed_error_when_stderr_is_empty(tmp_path):
+    code = "import json, sys; print(json.dumps({'outputs': [], 'error': 'no engine'})); sys.exit(1)"
+    assert run(tmp_path, code) == RunResult(ok=False, outputs=[], error="no engine")
+
+
+def test_subprocess_runner_printed_error_wins_over_stderr_which_goes_to_the_log(tmp_path):
+    code = (
+        "import json, sys; sys.stderr.write('INFO loading\\nTraceback...\\nValueError: x')\n"
+        "print(json.dumps({'outputs': [], 'error': 'no transcription engine usable'})); sys.exit(1)"
+    )
+    assert run(tmp_path, code).error == "no transcription engine usable"
+    assert (tmp_path / "pipeline.log").read_text().endswith("ValueError: x")
+
+
+@pytest.mark.parametrize("outputs", ['"a.md"', "[1, 2]", "{}", "null"])
+def test_subprocess_runner_invalid_outputs_is_a_specific_failure(tmp_path, outputs):
+    code = f"import json; print(json.dumps({{'outputs': json.loads('{outputs}'), 'error': None}}))"
+    assert run(tmp_path, code) == RunResult(ok=False, outputs=[], error="pipeline returned invalid outputs")
+
+
+def test_default_command_runs_the_pipeline_module_with_the_session_dir(tmp_path):
+    assert tuple(_PIPELINE_ARGV) == (sys.executable, "-m", "pleed.pipeline.run")
+    assert _command(tmp_path, None) == [sys.executable, "-m", "pleed.pipeline.run", str(tmp_path)]
+    assert _command(tmp_path, ["x", "y"]) == ["x", "y", str(tmp_path)]
+
+
+# --- late writes ----------------------------------------------------------------------------
+
+
+def test_a_write_while_processing_requeues_the_session_once_after_its_job(store):
+    make_session(store, SID)
+    calls = []
+
+    def runner(session_dir):
+        calls.append(session_dir)
+        if len(calls) == 1:  # the browser delivers a backlog chunk while the job runs
+            store.put_chunk(SID, "lane0", 1, T0 + 2000, b"LATE", now_ms=LATER + 1)
+        return RunResult(ok=True, outputs=["out.md"])
+
+    queue = JobQueue(store, runner, clock=lambda: LATER + 2)
+    queue.tick(LATER)
+    info = store.get(SID)
+    assert info.state == "ended" and not info.stale and info.done_at is None
+    queue.tick(LATER + 60_000)  # still inside the quiet time after the late write
+    assert len(calls) == 1
+    queue.tick(LATER + 1 + 121_000)
+    assert len(calls) == 2
+    assert store.get(SID).state == "done" and not store.get(SID).stale
+
+
+def test_a_late_write_to_a_done_session_requeues_it(store):
+    make_session(store, SID)
+    runner = Runner()
+    queue = JobQueue(store, runner)
+    queue.tick(LATER)
+    store.put_chunk(SID, "lane0", 1, T0 + 2000, b"LATE", now_ms=LATER + 10)
+    queue.tick(LATER + 20)
+    assert store.get(SID).state == "ended" and not store.get(SID).stale
+    queue.tick(LATER + 10 + 121_000)
+    assert len(runner.calls) == 2 and store.get(SID).state == "done"
+
+
+def test_a_stale_session_without_audio_keeps_done_and_its_outputs_say_incomplete(store):
+    make_session(store, SID)
+    marked = []
+    queue = JobQueue(store, Runner(), on_unprocessable=marked.append)
+    queue.tick(LATER)
+    shutil.rmtree(store.root / SID / "streams")  # retention removed the audio
+    store.put_chunk(SID, "lane0", 1, T0 + 2000, b"LATE", now_ms=LATER + 10)
+    queue.tick(LATER + 20)
+    info = store.get(SID)
+    assert info.state == "done" and not info.stale and info.incomplete
+    assert marked == [store.root / SID]
+
+
+def test_a_failed_job_clears_the_stale_flag(store):
+    make_session(store, SID)
+
+    def runner(session_dir):
+        store.append_events(SID, [{"type": "title", "t": T0 + 1, "title": "x"}], now_ms=LATER + 1)
+        return RunResult(ok=False, error="boom")
+
+    JobQueue(store, runner).tick(LATER)
+    info = store.get(SID)
+    assert info.state == "failed" and not info.stale  # a retry processes everything anyway

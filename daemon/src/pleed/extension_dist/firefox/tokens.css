@@ -1,0 +1,136 @@
+/*
+ * pleed design tokens: the one source of colours, type, spacing and motion for every pleed
+ * surface (the daemon's settings page and the extension's popup and onboarding page; the extension
+ * build copies this file as dist/<browser>/tokens.css). Pages define their own components on top and
+ * use only these variables for colour, so light and dark always match.
+ *
+ * Theme: follows the system (prefers-color-scheme) unless <html data-theme="light|dark"> pins one.
+ * Motion: --ct-duration is 0ms when the system asks for reduced motion; use it for every transition.
+ *
+ * Colour roles (each text role keeps >= 4.5:1 contrast on --ct-bg and --ct-surface in both themes):
+ *   --ct-bg            page background            --ct-surface      cards, inputs, menus
+ *   --ct-surface-2     subtle fills, hover rows   --ct-fg           primary text
+ *   --ct-fg-muted      secondary text             --ct-border       hairlines between parts
+ *   --ct-border-strong panel/menu edges            --ct-accent       the one accent: primary buttons,
+ *   --ct-accent-fg     text on --ct-accent                            links, selected states
+ *   --ct-accent-soft   accent-tinted fill         --ct-good/-warn/-bad  status text and icons
+ *   --ct-good-soft, --ct-warn-soft, --ct-bad-soft   status-tinted fills (chips, banners)
+ *   --ct-control-border  edges of inputs, selects, checkboxes, switch tracks: >= 3:1 on --ct-bg and
+ *                      --ct-surface (WCAG 1.4.11); --ct-border-strong is only for decorative edges
+ *   --ct-focus         focus ring colour (use --ct-ring for the whole ring)
+ *
+ * Spacing is an 8 px scale: --ct-space-1 (8px) ... --ct-space-5 (48px); --ct-space-0 (4px) is the
+ * half step for tight inline gaps.
+ */
+
+:root {
+  color-scheme: light;
+
+  --ct-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans",
+    sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --ct-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --ct-text-xs: 12px;
+  --ct-text-sm: 13px;
+  --ct-text-base: 14px;
+  --ct-text-lg: 16px;
+  --ct-text-xl: 20px;
+  --ct-text-2xl: 24px;
+  --ct-leading: 1.5;
+  --ct-weight-medium: 500;
+  --ct-weight-strong: 600;
+
+  --ct-space-0: 4px;
+  --ct-space-1: 8px;
+  --ct-space-2: 16px;
+  --ct-space-3: 24px;
+  --ct-space-4: 32px;
+  --ct-space-5: 48px;
+
+  --ct-radius-sm: 6px;
+  --ct-radius: 8px;
+  --ct-radius-lg: 12px;
+  --ct-radius-pill: 999px;
+
+  --ct-duration: 140ms;
+  --ct-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  --ct-bg: #f7f7f8;
+  --ct-surface: #ffffff;
+  --ct-surface-2: #f1f1f4;
+  --ct-fg: #18181b;
+  --ct-fg-muted: #5b5b66;
+  --ct-border: #e5e5ea;
+  --ct-border-strong: #cfcfd6;
+  --ct-control-border: #8a8a95;
+  --ct-accent: #4f46e5;
+  --ct-accent-fg: #ffffff;
+  --ct-accent-soft: #eef0fe;
+  --ct-good: #137a3a;
+  --ct-good-soft: #e8f6ed;
+  --ct-warn: #a15c07;
+  --ct-warn-soft: #fdf4e3;
+  --ct-bad: #b91c1c;
+  --ct-bad-soft: #fdecec;
+  --ct-focus: rgba(79, 70, 229, 0.45);
+  --ct-ring: 0 0 0 3px var(--ct-focus);
+  --ct-shadow-sm: 0 1px 2px rgba(16, 16, 24, 0.06);
+  --ct-shadow-lg: 0 12px 32px rgba(16, 16, 24, 0.16), 0 2px 6px rgba(16, 16, 24, 0.08);
+}
+
+/* Dark: the system asks for it (and the page did not pin light), or the page pins it. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ct-bg: #0f0f12;
+    --ct-surface: #17171c;
+    --ct-surface-2: #202027;
+    --ct-fg: #ececf1;
+    --ct-fg-muted: #a3a3ae;
+    --ct-border: #2a2a32;
+    --ct-border-strong: #3c3c46;
+    --ct-control-border: #6e6e7a;
+    --ct-accent: #8f95fb;
+    --ct-accent-fg: #0f0f12;
+    --ct-accent-soft: rgba(143, 149, 251, 0.14);
+    --ct-good: #4ade80;
+    --ct-good-soft: rgba(74, 222, 128, 0.12);
+    --ct-warn: #fbbf24;
+    --ct-warn-soft: rgba(251, 191, 36, 0.12);
+    --ct-bad: #f87171;
+    --ct-bad-soft: rgba(248, 113, 113, 0.13);
+    --ct-focus: rgba(143, 149, 251, 0.55);
+    --ct-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --ct-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ct-bg: #0f0f12;
+  --ct-surface: #17171c;
+  --ct-surface-2: #202027;
+  --ct-fg: #ececf1;
+  --ct-fg-muted: #a3a3ae;
+  --ct-border: #2a2a32;
+  --ct-border-strong: #3c3c46;
+  --ct-control-border: #6e6e7a;
+  --ct-accent: #8f95fb;
+  --ct-accent-fg: #0f0f12;
+  --ct-accent-soft: rgba(143, 149, 251, 0.14);
+  --ct-good: #4ade80;
+  --ct-good-soft: rgba(74, 222, 128, 0.12);
+  --ct-warn: #fbbf24;
+  --ct-warn-soft: rgba(251, 191, 36, 0.12);
+  --ct-bad: #f87171;
+  --ct-bad-soft: rgba(248, 113, 113, 0.13);
+  --ct-focus: rgba(143, 149, 251, 0.55);
+  --ct-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ct-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ct-duration: 0ms;
+  }
+}

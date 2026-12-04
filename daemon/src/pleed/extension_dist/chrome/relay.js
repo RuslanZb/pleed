@@ -1,0 +1,866 @@
+"use strict";
+(() => {
+  // src/shared/messages.ts
+  var PAGE_NOTICES = ["discord_dropped", "zoom_blocked"];
+  function isExtensionPage(sender, runtimeId, origin) {
+    if (sender.id !== runtimeId) return false;
+    if (typeof sender.url === "string") return sender.url.startsWith(origin);
+    return sender.tab === void 0;
+  }
+  function isTrustedPageCommand(sender, runtimeId, origin) {
+    return isExtensionPage(sender, runtimeId, origin);
+  }
+
+  // src/shared/protocol.ts
+  var PROTOCOL_VERSION = 1;
+  var PLATFORM_HAS_TITLE = { meet: true, telemost: false, discord: true, zoom: false };
+  function platformHasTitle(platform) {
+    return PLATFORM_HAS_TITLE[platform] ?? true;
+  }
+  var SESSION_ID_RE = /^[a-z][a-z0-9]*-[0-9]{8}T[0-9]{6}-[a-z2-7]{4}$/;
+  var STREAM_RE = /^[a-z][a-z0-9_]{0,31}$/;
+  var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isStr = (v) => typeof v === "string";
+  var isMillis = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  var isStream = (v) => isStr(v) && STREAM_RE.test(v);
+  var optional = (v, check) => v === void 0 || v === null || check(v);
+  var isLag = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e4;
+  var isMixedSpec = (v) => isObj(v) && (v.signal === "multi" || v.signal === "single") && isLag(v.on_lag_ms) && isLag(v.off_lag_ms);
+  var isStrList = (v) => Array.isArray(v) && v.every(isStr);
+  var RULES = {
+    session_start: (e) => {
+      if (typeof e.protocol !== "number" || !Number.isInteger(e.protocol)) return "protocol must be an integer";
+      if (e.protocol !== PROTOCOL_VERSION) return `protocol ${e.protocol} is not ${PROTOCOL_VERSION}`;
+      if (!isStr(e.session) || !SESSION_ID_RE.test(e.session)) return "bad session id";
+      for (const key of ["platform", "meeting_code", "title", "url", "ext_version", "browser"]) {
+        if (!isStr(e[key])) return `${key} must be a string`;
+      }
+      return isMillis(e.started_at) ? null : "started_at must be epoch ms";
+    },
+    stream_added: (e) => {
+      if (!isMillis(e.t)) return "t must be epoch ms";
+      if (!isStream(e.stream)) return "bad stream name";
+      if (e.kind !== "lane" && e.kind !== "participant" && e.kind !== "mic") return "kind must be lane, participant or mic";
+      if (!optional(e.participant, isStr)) return "participant must be a string";
+      if (!optional(e.mixed, isMixedSpec)) return "mixed needs signal multi|single and on_lag_ms, off_lag_ms within 0..10000";
+      if (e.mixed != null && e.kind !== "lane") return "mixed is only for lanes";
+      return isMillis(e.recorder_start) ? null : "recorder_start must be epoch ms";
+    },
+    stream_removed: (e) => !isMillis(e.t) ? "t must be epoch ms" : isStream(e.stream) ? null : "bad stream name",
+    activity: (e) => {
+      if (!isMillis(e.t)) return "t must be epoch ms";
+      const ok = Array.isArray(e.changes) && e.changes.every((c) => isObj(c) && isStream(c.stream) && isStrList(c.sources));
+      return ok ? null : "bad changes";
+    },
+    directory: (e) => {
+      if (!isMillis(e.t)) return "t must be epoch ms";
+      const ok = Array.isArray(e.entries) && e.entries.every(
+        (x) => isObj(x) && isStr(x.participant) && optional(x.name, isStr) && optional(x.is_self, (v) => typeof v === "boolean") && optional(x.sources, isStrList)
+      );
+      return ok ? null : "bad entries";
+    },
+    title: (e) => {
+      if (!isMillis(e.t)) return "t must be epoch ms";
+      if (!isStr(e.title)) return "title must be a string";
+      return optional(e.meeting_code, isStr) ? null : "meeting_code must be a string";
+    },
+    raw: (e) => !isMillis(e.t) ? "t must be epoch ms" : isStr(e.kind) && "data" in e ? null : "raw needs kind and data",
+    consent: (e) => {
+      if (!isMillis(e.t)) return "t must be epoch ms";
+      if (!isStr(e.mode)) return "mode must be a string";
+      if (e.decision !== "yes" && e.decision !== "no" && e.decision !== "timeout") return "bad decision";
+      return isMillis(e.buffered_from) ? null : "buffered_from must be epoch ms";
+    },
+    session_end: (e) => {
+      if (!isMillis(e.t)) return "t must be epoch ms";
+      const reasons = ["left", "page_closed", "no_media", "user_stop"];
+      return isStr(e.reason) && reasons.includes(e.reason) ? null : "bad reason";
+    }
+  };
+  function validateEvent(event) {
+    if (!isObj(event)) return "event must be an object";
+    if (!isStr(event.type)) return "event needs a type";
+    const rule = Object.hasOwn(RULES, event.type) ? RULES[event.type] : void 0;
+    return rule ? rule(event) : null;
+  }
+
+  // src/shared/bridge.ts
+  var BRIDGE_TAG = "pleed/1";
+  var RECORDER_STOP_TIMEOUT_MS = 1500;
+  var MAX_CHUNK_BASE64 = 2 * 1024 * 1024;
+  var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isMillis2 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  var isSession = (v) => typeof v === "string" && SESSION_ID_RE.test(v);
+  function toPage(message) {
+    return { __ct: BRIDGE_TAG, from: "relay", ...message };
+  }
+  function parsePageMessage(data) {
+    if (!isObj2(data) || data.__ct !== BRIDGE_TAG || data.from !== "page") return null;
+    switch (data.type) {
+      case "hello":
+        return typeof data.platform === "string" && /^[a-z][a-z0-9]*$/.test(data.platform) ? { type: "hello", platform: data.platform } : null;
+      case "event": {
+        if (!isObj2(data.event) || data.event.type === "consent") return null;
+        return validateEvent(data.event) === null ? { type: "event", event: data.event } : null;
+      }
+      case "chunk": {
+        const { session, stream, seq, t, data: bytes } = data;
+        const ok = isSession(session) && typeof stream === "string" && STREAM_RE.test(stream) && typeof seq === "number" && Number.isInteger(seq) && seq >= 0 && isMillis2(t) && typeof bytes === "string" && bytes.length <= MAX_CHUNK_BASE64;
+        return ok ? { type: "chunk", session, stream, seq, t, data: bytes } : null;
+      }
+      case "stopped":
+        return isSession(data.session) ? { type: "stopped", session: data.session } : null;
+      case "notice": {
+        const { kind, code } = data;
+        if (typeof kind !== "string" || !PAGE_NOTICES.includes(kind)) return null;
+        if (code === void 0) return { type: "notice", kind };
+        return typeof code === "number" && Number.isInteger(code) && code >= 0 && code <= 65535 ? { type: "notice", kind, code } : null;
+      }
+      default:
+        return null;
+    }
+  }
+
+  // src/shared/batches.ts
+  var jsonBytes = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+  function splitBySize(events, maxBytes) {
+    const groups = [];
+    let current = [];
+    let bytes = 2;
+    for (const event of events) {
+      const size = jsonBytes(event) + 1;
+      if (current.length > 0 && bytes + size > maxBytes) {
+        groups.push(current);
+        current = [];
+        bytes = 2;
+      }
+      current.push(event);
+      bytes += size;
+    }
+    if (current.length > 0) groups.push(current);
+    return groups;
+  }
+
+  // src/shared/lang.ts
+  function pickLang(tag) {
+    return tag?.toLowerCase().startsWith("ru") ? "ru" : "en";
+  }
+
+  // src/content/consent.ts
+  var ACCENT = "#4f46e5";
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var PLATFORM_NAMES = {
+    en: { meet: "Google Meet", zoom: "Zoom", discord: "Discord", telemost: "Telemost" },
+    ru: { meet: "Google Meet", zoom: "Zoom", discord: "Discord", telemost: "\u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442" }
+  };
+  function bannerPlatformName(platform, lang) {
+    return PLATFORM_NAMES[lang][platform] ?? platform;
+  }
+  var RU_LOCATIVE = { telemost: "\u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0435" };
+  function platformAfterPreposition(platform, lang) {
+    return lang === "ru" ? RU_LOCATIVE[platform] ?? bannerPlatformName(platform, lang) : bannerPlatformName(platform, lang);
+  }
+  var TEXT = {
+    en: {
+      question: (platform) => `Record this ${platform} call?`,
+      always: (platform) => `Always record calls in ${platform}`,
+      hint: "You can change this in the extension settings",
+      yes: "Yes",
+      no: "No"
+    },
+    ru: {
+      question: (platform) => `\u0417\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u044D\u0442\u043E\u0442 \u0437\u0432\u043E\u043D\u043E\u043A \u0432 ${platform}?`,
+      always: (platform) => `\u0412\u0441\u0435\u0433\u0434\u0430 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0442\u044C \u0437\u0432\u043E\u043D\u043A\u0438 \u0432 ${platform}`,
+      hint: "\u042D\u0442\u043E \u043C\u043E\u0436\u043D\u043E \u043F\u043E\u043C\u0435\u043D\u044F\u0442\u044C \u0432 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430\u0445 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u044F",
+      yes: "\u0414\u0430",
+      no: "\u041D\u0435\u0442"
+    }
+  };
+  function styled(doc, tag, css) {
+    const element = doc.createElement(tag);
+    Object.assign(element.style, css);
+    return element;
+  }
+  function logoMark(doc) {
+    const svg = doc.createElementNS(SVG_NS, "svg");
+    const set = (element, attributes) => {
+      for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    };
+    set(svg, { viewBox: "0 0 24 24", width: "32", height: "32", fill: "none", "stroke-linecap": "round", "aria-hidden": "true" });
+    svg.style.flex = "none";
+    const square = doc.createElementNS(SVG_NS, "rect");
+    set(square, { x: "1", y: "1", width: "22", height: "22", rx: "6", fill: ACCENT });
+    const bars = doc.createElementNS(SVG_NS, "g");
+    set(bars, { stroke: "#ffffff", "stroke-width": "2.2" });
+    for (const [x, y1, y2] of [["7", "10", "14"], ["10.33", "6.5", "17.5"], ["13.67", "8.5", "15.5"], ["17", "11", "13"]]) {
+      const bar = doc.createElementNS(SVG_NS, "line");
+      set(bar, { x1: x, y1, x2: x, y2 });
+      bars.append(bar);
+    }
+    svg.append(square, bars);
+    return svg;
+  }
+  var RESTING_SHADOW = "0 8px 28px rgba(0,0,0,0.45)";
+  function animateIn(doc, box) {
+    const view = doc.defaultView;
+    if (view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (typeof box.animate !== "function") return;
+    box.animate(
+      [
+        { opacity: 0, transform: "translateY(-14px)" },
+        { opacity: 1, transform: "translateY(0)" }
+      ],
+      { duration: 200, easing: "ease-out" }
+    );
+    box.animate(
+      [
+        { boxShadow: `${RESTING_SHADOW}, 0 0 0 0 rgba(79,70,229,0.7)` },
+        { boxShadow: `${RESTING_SHADOW}, 0 0 0 14px rgba(79,70,229,0)` }
+      ],
+      { duration: 1e3, iterations: 3, delay: 200, easing: "ease-out" }
+    );
+  }
+  function showConsentBanner(options) {
+    const { doc } = options;
+    const lang = pickLang(options.language);
+    const text = TEXT[lang];
+    const platform = bannerPlatformName(options.platform, lang);
+    const inPlatform = platformAfterPreposition(options.platform, lang);
+    const question = text.question(inPlatform);
+    const host = styled(doc, "div", {
+      position: "fixed",
+      top: "16px",
+      right: "16px",
+      zIndex: "2147483647"
+    });
+    try {
+      return build(options, host, text, platform, inPlatform, question);
+    } catch (error) {
+      host.remove();
+      throw error;
+    }
+  }
+  function build(options, host, text, platform, inPlatform, question) {
+    const { doc } = options;
+    const root = host.attachShadow({ mode: "closed" });
+    const box = styled(doc, "div", {
+      boxSizing: "border-box",
+      width: "360px",
+      maxWidth: "calc(100vw - 32px)",
+      display: "flex",
+      flexDirection: "column",
+      gap: "14px",
+      padding: "16px",
+      background: "#202124",
+      color: "#ffffff",
+      font: "15px/1.35 system-ui, sans-serif",
+      border: `2px solid ${ACCENT}`,
+      borderRadius: "12px",
+      boxShadow: RESTING_SHADOW
+    });
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", question);
+    const heading = styled(doc, "div", { display: "flex", alignItems: "center", gap: "12px" });
+    const title = styled(doc, "div", { display: "flex", flexDirection: "column", minWidth: "0" });
+    const label = styled(doc, "span", { fontWeight: "600", fontSize: "15px" });
+    label.setAttribute("aria-live", "polite");
+    label.textContent = question;
+    const source = styled(doc, "span", { fontSize: "12px", color: "#b4b8c0" });
+    source.textContent = `pleed \xB7 ${platform}`;
+    title.append(label, source);
+    heading.append(logoMark(doc), title);
+    let decided = false;
+    const decide = (decision) => {
+      if (decided) return;
+      decided = true;
+      const always = decision === "yes" && alwaysBox.checked;
+      close();
+      options.onDecision({ decision, always });
+    };
+    const alwaysBox = styled(doc, "input", { margin: "0", width: "16px", height: "16px", accentColor: ACCENT, cursor: "pointer", flex: "none" });
+    alwaysBox.type = "checkbox";
+    alwaysBox.checked = false;
+    const alwaysRow = styled(doc, "label", { display: "flex", alignItems: "center", gap: "8px", fontSize: "14px", cursor: "pointer" });
+    const alwaysText = doc.createElement("span");
+    alwaysText.textContent = text.always(inPlatform);
+    alwaysRow.append(alwaysBox, alwaysText);
+    const hint = styled(doc, "div", { fontSize: "12px", color: "#b4b8c0", marginTop: "-8px", paddingLeft: "24px" });
+    hint.textContent = text.hint;
+    hint.hidden = true;
+    alwaysBox.addEventListener("change", () => {
+      hint.hidden = !alwaysBox.checked;
+    });
+    const button = (caption, decision, primary) => {
+      const element = styled(doc, "button", {
+        padding: "8px 20px",
+        border: primary ? `1px solid ${ACCENT}` : "1px solid #9aa0a6",
+        borderRadius: "8px",
+        background: primary ? ACCENT : "transparent",
+        color: "#ffffff",
+        font: "inherit",
+        fontWeight: primary ? "600" : "400",
+        cursor: "pointer"
+      });
+      element.type = "button";
+      element.textContent = caption;
+      element.addEventListener("click", () => decide(decision));
+      return element;
+    };
+    const buttons = styled(doc, "div", { display: "flex", gap: "10px" });
+    buttons.append(button(text.yes, "yes", true), button(text.no, "no", false));
+    const controls = styled(doc, "div", { display: "flex", flexDirection: "column", gap: "12px" });
+    controls.append(alwaysRow, hint, buttons);
+    box.append(heading, controls);
+    root.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") decide("no");
+    });
+    root.append(box);
+    (doc.body ?? doc.documentElement).append(host);
+    try {
+      animateIn(doc, box);
+    } catch {
+    }
+    function close() {
+      host.remove();
+    }
+    return { host, root, close };
+  }
+
+  // src/content/relay.ts
+  var MAX_BUFFER_MS = 10 * 60 * 1e3;
+  var TITLE_WAIT_MS = 1e4;
+  var NOTICE_TTL_MS = 30 * 6e4;
+  var CONFIG_TIMEOUT_MS = 5e3;
+  var CONFIG_RETRY_START_MS = 1e3;
+  var CONFIG_RETRY_MAX_MS = 15e3;
+  var MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+  var FLUSH_BATCH_CHARS = 1024 * 1024;
+  var MAX_BUFFER_EVENTS = 1e4;
+  var SEND_QUEUE_MAX_CHARS = MAX_BUFFER_BYTES + 32 * 1024 * 1024;
+  var SEND_RETRY_START_MS = 250;
+  var SEND_RETRY_MAX_MS = 5e3;
+  var STOP_ACK_TIMEOUT_MS = RECORDER_STOP_TIMEOUT_MS + 3500;
+  var MODES = ["always", "ask", "manual"];
+  var BLANK = /^[\t\n\v\f\r \u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*$/;
+  var normalize = (text) => text.normalize("NFKC").toLowerCase();
+  function isExcluded(patterns, ...texts) {
+    const haystacks = texts.map(normalize);
+    return patterns.some((pattern) => {
+      const needle = normalize(pattern);
+      return !BLANK.test(needle) && haystacks.some((text) => text.includes(needle));
+    });
+  }
+  var Relay = class {
+    win;
+    runtime;
+    showBanner;
+    log;
+    platform = null;
+    session = null;
+    tabState = null;
+    /** The last notice the page posted: for the popup only, never forwarded. */
+    notice = null;
+    /** The extension was reloaded under this page: nothing can be sent any more. */
+    dead = false;
+    /** Page messages are handled one at a time: `session_start` waits for the config. */
+    queue = Promise.resolve();
+    /** Messages for the background not handed over yet, in order (`n`); and those the background did
+     *  not take, waiting for the retry timer. Sent at once while all is well. */
+    outbox = [];
+    retrying = [];
+    /** Characters of every message not yet taken by the background (queued, in flight, retrying). */
+    outboxChars = 0;
+    sentCount = 0;
+    retryTimer = null;
+    retryMs = 0;
+    /** Streams (per session) whose chunks are refused since the send queue overflowed. */
+    lostStreams = /* @__PURE__ */ new Map();
+    constructor(deps) {
+      this.win = deps.win;
+      this.runtime = deps.runtime;
+      this.showBanner = deps.showBanner ?? showConsentBanner;
+      this.log = deps.log ?? ((...args) => console.warn("[pleed]", ...args));
+    }
+    start() {
+      this.win.addEventListener("message", (event) => {
+        if (event.source !== this.win) return;
+        const message = parsePageMessage(event.data);
+        if (message) this.queue = this.queue.then(() => this.onPageMessage(message)).catch((error) => this.log("relay error", error));
+      });
+      this.win.addEventListener("pagehide", () => this.onPageHide());
+      this.runtime.onMessage.addListener((message, sender, sendResponse) => {
+        if (!isTrustedPageCommand(sender, this.runtime.id, this.runtime.origin)) return false;
+        const command = message;
+        const owns = this.session !== null;
+        if (command?.kind === "page_status") {
+          const status = this.status();
+          if (status) sendResponse(status);
+        } else if (command?.kind === "page_session") sendResponse(this.pageSession());
+        else if (command?.kind === "record_start") {
+          const ok = this.recordStart();
+          if (owns) sendResponse({ ok });
+        } else if (command?.kind === "record_stop") {
+          const ok = this.recordStop();
+          if (owns) sendResponse({ ok });
+        }
+        return false;
+      });
+      this.toPage({ cmd: "probe" });
+    }
+    // ---- popup commands -----------------------------------------------------------------
+    status() {
+      const platform = this.session?.platform ?? this.platform;
+      if (!platform) return void 0;
+      const state = this.pageState();
+      const session = this.session;
+      const notice = this.notice && Date.now() - this.notice.at < NOTICE_TTL_MS ? { notice: this.notice } : {};
+      if (state === "recording" && session) return { platform, state, title: session.title, startedAt: session.bufferedFrom, ...notice };
+      return { platform, state, ...notice };
+    }
+    /** For the background after the tab loaded something: the session this document owns (in any
+     *  phase: a closed one may still have its end in the send queue) and the badge state. */
+    pageSession() {
+      return { session: this.session?.id ?? null, tabState: this.tabState };
+    }
+    pageState() {
+      const session = this.session;
+      if (!session) return "idle";
+      switch (session.phase) {
+        case "gate":
+          return "buffering";
+        case "pending":
+          return session.mode === "ask" ? "consent" : "buffering";
+        case "live":
+        case "stopping":
+          return "recording";
+        case "closed":
+          return session.why === "disabled" ? "disabled" : session.why === "excluded" ? "excluded" : "idle";
+      }
+    }
+    /** Popup «Record this call»: the same as «Yes» on the banner. */
+    recordStart() {
+      const session = this.session;
+      if (!session) return false;
+      if (session.phase === "gate") {
+        session.consented = true;
+        return true;
+      }
+      if (session.phase !== "pending") return false;
+      this.goLive(session);
+      return true;
+    }
+    /** Popup «Stop». */
+    recordStop() {
+      const session = this.session;
+      if (!session) return false;
+      if (session.phase === "live") {
+        this.stopLive(session);
+        return true;
+      }
+      if (session.phase === "gate" || session.phase === "pending") {
+        this.close(session, "declined", true);
+        return true;
+      }
+      return false;
+    }
+    // ---- page messages ------------------------------------------------------------------
+    async onPageMessage(message) {
+      if (this.dead) return;
+      switch (message.type) {
+        case "hello":
+          this.platform = message.platform;
+          return;
+        case "event":
+          return message.event.type === "session_start" ? this.onSessionStart(message.event) : this.onEvent(message.event);
+        case "chunk":
+          return this.onChunk(message);
+        case "stopped":
+          if (this.session?.id === message.session && this.session.phase === "stopping") this.finishStop(this.session);
+          return;
+        case "notice":
+          this.notice = { kind: message.kind, ...message.code === void 0 ? {} : { code: message.code }, at: Date.now() };
+      }
+    }
+    async onSessionStart(event) {
+      const previous = this.session;
+      if (previous && previous.phase !== "closed") {
+        if (previous.phase !== "stopping" || previous.id === event.session) return;
+        this.finishStop(previous);
+      }
+      this.notice = null;
+      const config = await this.fetchConfig();
+      const session = {
+        id: event.session,
+        platform: event.platform,
+        mode: "ask",
+        exclude: [],
+        phase: "gate",
+        buffer: [],
+        bufferedFrom: event.started_at,
+        bufferedBytes: 0,
+        bufferedEvents: 0,
+        title: event.title,
+        code: event.meeting_code,
+        // A platform that never names its calls (Telemost, Zoom) has nothing to wait for.
+        titleKnown: event.title.trim() !== "" || !platformHasTitle(event.platform),
+        consented: false,
+        configKnown: false,
+        gateSince: Date.now(),
+        banner: null,
+        timers: []
+      };
+      this.session = session;
+      if (config === "unknown") {
+        this.startBuffering(session, event);
+        this.retryConfig(session, CONFIG_RETRY_START_MS);
+        return;
+      }
+      if (!this.applyConfig(session, config)) return this.deny(session, session.why ?? "unpaired");
+      this.startBuffering(session, event);
+      this.armTitleWait(session);
+    }
+    /** Takes the config's mode and exclude list; false (with `why` set) when the call must not be
+     *  recorded at all: not paired, platform off, or excluded by its code or title. */
+    applyConfig(session, config) {
+      const entry = config?.platforms[session.platform];
+      session.mode = entry && MODES.includes(entry.start) ? entry.start : "ask";
+      session.exclude = config?.exclude ?? [];
+      session.configKnown = true;
+      session.why = !config?.paired ? "unpaired" : !entry?.enabled ? "disabled" : this.excludedNow(session) ? "excluded" : void 0;
+      return session.why === void 0;
+    }
+    /** The page may record; audio and events wait in the buffer for at most 10 minutes, counted from
+     *  the call's start. `ext_version` is stamped here: the page has no extension API. */
+    startBuffering(session, event) {
+      this.toPage({ cmd: "allow", session: session.id, allow: true });
+      this.bufferEvent(session, { ...event, ext_version: this.runtime.version });
+      const waited = Math.max(0, Date.now() - event.started_at);
+      session.timers.push(setTimeout(() => this.onDeadline(session), Math.max(0, MAX_BUFFER_MS - waited)));
+    }
+    /** The gate opens when the title is known, or `TITLE_WAIT_MS` after the start without it. */
+    armTitleWait(session) {
+      if (session.titleKnown) return this.openGate(session);
+      const left = TITLE_WAIT_MS - (Date.now() - session.gateSince);
+      if (left <= 0) return this.openGate(session);
+      session.timers.push(setTimeout(() => this.openGate(session), left));
+    }
+    retryConfig(session, delay) {
+      session.timers.push(
+        setTimeout(() => {
+          void this.fetchConfig().then((config) => {
+            if (this.session !== session || session.phase !== "gate" || this.dead) return;
+            if (config === "unknown") return this.retryConfig(session, Math.min(CONFIG_RETRY_MAX_MS, delay * 2));
+            if (this.applyConfig(session, config)) return this.armTitleWait(session);
+            this.close(session, session.why ?? "unpaired", true);
+          });
+        }, delay)
+      );
+    }
+    onEvent(event) {
+      const session = this.session;
+      if (!session || session.phase === "closed" || session.phase === "stopping") return;
+      if (event.type === "title" && typeof event.title === "string") {
+        session.title = event.title;
+        session.titleKnown ||= event.title.trim() !== "";
+        if (!session.code && typeof event.meeting_code === "string") session.code = event.meeting_code;
+        if (this.excludedNow(session)) return this.exclude(session);
+      }
+      if (event.type === "session_end") return this.onSessionEnd(session, event);
+      if (session.phase === "live") this.forwardEvent(session, event);
+      else this.bufferEvent(session, event);
+      if (event.type === "title" && session.titleKnown && session.phase === "gate") this.openGate(session);
+    }
+    bufferEvent(session, event) {
+      session.buffer.push({ kind: "event", event });
+      session.bufferedBytes += JSON.stringify(event).length;
+      if (++session.bufferedEvents > MAX_BUFFER_EVENTS || session.bufferedBytes > MAX_BUFFER_BYTES) {
+        this.close(session, "overflow", true);
+      }
+    }
+    onChunk(message) {
+      const session = this.session;
+      if (!session || session.id !== message.session) return;
+      const chunk = { kind: "chunk", ...message };
+      if (session.phase === "live" || session.phase === "stopping") {
+        this.send(chunk);
+      } else if (session.phase === "gate" || session.phase === "pending") {
+        session.buffer.push({ kind: "chunk", message: chunk });
+        session.bufferedBytes += message.data.length;
+        if (message.t - session.bufferedFrom > MAX_BUFFER_MS || session.bufferedBytes > MAX_BUFFER_BYTES) {
+          this.close(session, "overflow", true);
+        }
+      }
+    }
+    onSessionEnd(session, event) {
+      if (session.phase === "gate") {
+        if (session.mode !== "always" && !session.consented) return this.close(session, "ended", false);
+        this.openGate(session);
+      }
+      if (session.phase === "live") {
+        this.forwardEvent(session, event);
+        this.close(session, "ended", false);
+      } else if (session.phase !== "closed") {
+        this.close(session, "ended", false);
+      }
+    }
+    // ---- the gate and the consent -------------------------------------------------------
+    excludedNow(session) {
+      return isExcluded(session.exclude, session.title, session.code);
+    }
+    /** The title is known (or 10 s passed, or the call ended): the exclude check decides, then the mode. */
+    openGate(session) {
+      if (session.phase !== "gate" || !session.configKnown) return;
+      if (this.excludedNow(session)) return this.exclude(session);
+      if (session.mode === "always" || session.consented) return this.goLive(session);
+      session.phase = "pending";
+      if (session.mode === "ask") {
+        this.setTabState("consent");
+        this.showAskBanner(session);
+      }
+    }
+    showAskBanner(session) {
+      try {
+        session.banner = this.showBanner({
+          doc: this.win.document,
+          language: this.win.navigator.language,
+          platform: session.platform,
+          onDecision: ({ decision, always }) => {
+            session.banner = null;
+            if (session.phase !== "pending") return;
+            if (decision !== "yes") return this.close(session, "declined", true);
+            this.goLive(session);
+            if (always) this.send({ kind: "set_platform_start", platform: session.platform, start: "always" });
+          }
+        });
+      } catch (error) {
+        this.log("consent banner failed", error);
+        this.close(session, "declined", true);
+      }
+    }
+    onDeadline(session) {
+      if (session.phase === "gate" || session.phase === "pending") this.close(session, "timeout", true);
+    }
+    goLive(session) {
+      this.clearTimers(session);
+      session.banner?.close();
+      session.banner = null;
+      const buffered = session.buffer;
+      session.buffer = [];
+      session.phase = "live";
+      this.setTabState("recording");
+      const events = buffered.flatMap((item) => item.kind === "event" ? [item.event] : []);
+      for (const batch of splitBySize(events, FLUSH_BATCH_CHARS)) this.send({ kind: "events", session: session.id, events: batch });
+      for (const item of buffered) if (item.kind === "chunk") this.send(item.message);
+      if (session.mode !== "always") {
+        const consent = {
+          type: "consent",
+          t: Date.now(),
+          mode: session.mode,
+          decision: "yes",
+          buffered_from: session.bufferedFrom
+        };
+        this.forwardEvent(session, consent);
+      }
+    }
+    // ---- ending -------------------------------------------------------------------------
+    /** A live recording is stopped on the user's word (or by a late exclude match): the page
+     *  finishes its recorders, their last chunks still go out, then `session_end user_stop`. */
+    stopLive(session) {
+      session.phase = "stopping";
+      this.toPage({ cmd: "stop", session: session.id });
+      session.timers.push(setTimeout(() => this.finishStop(session), STOP_ACK_TIMEOUT_MS));
+    }
+    finishStop(session) {
+      if (session.phase !== "stopping") return;
+      this.forwardEvent(session, { type: "session_end", t: Date.now(), reason: "user_stop" });
+      this.close(session, "stopped", false);
+    }
+    /** The meeting matches the exclude list. Before the first forward nothing ever leaves. A live
+     *  recording ends at once as `user_stop`: the page is told to stop, no further chunk is
+     *  forwarded (the recorders' last chunks cover the time around the match), and the rest is
+     *  dropped. What was forwarded before the match stays in the daemon: it cannot be recalled. */
+    exclude(session) {
+      if (session.phase === "live") {
+        this.forwardEvent(session, { type: "session_end", t: Date.now(), reason: "user_stop" });
+        this.close(session, "stopped", true);
+      } else {
+        this.close(session, "excluded", true);
+      }
+    }
+    deny(session, why) {
+      this.toPage({ cmd: "allow", session: session.id, allow: false });
+      this.close(session, why, false);
+    }
+    /** Nothing more is forwarded. `stopPage`: the page's recorders stop and the buffer is dropped. */
+    close(session, why, stopPage) {
+      this.clearTimers(session);
+      session.banner?.close();
+      session.banner = null;
+      session.buffer = [];
+      session.phase = "closed";
+      session.why = why;
+      if (stopPage) this.toPage({ cmd: "stop", session: session.id });
+      this.setTabState(null);
+    }
+    clearTimers(session) {
+      for (const timer of session.timers) clearTimeout(timer);
+      session.timers = [];
+    }
+    onPageHide() {
+      const session = this.session;
+      if (!session) return;
+      if (session.phase === "live" || session.phase === "stopping") {
+        this.forwardEvent(session, { type: "session_end", t: Date.now(), reason: "page_closed" });
+      }
+      if (session.phase !== "closed") this.close(session, "ended", false);
+    }
+    // ---- talking out --------------------------------------------------------------------
+    forwardEvent(session, event) {
+      this.send({ kind: "events", session: session.id, events: [event] });
+    }
+    setTabState(state) {
+      if (this.tabState === state) return;
+      this.tabState = state;
+      this.send({ kind: "tab_state", state });
+    }
+    /** Hands a message to the background. Messages go out at once and in order; one the background
+     *  did not take (its service worker is restarting) is retried with backoff, and while a retry is
+     *  pending later messages wait behind it, so a stream's chunks keep their order and no chunk is lost
+     *  to a passing hiccup. Only an orphaned content script (the extension was reloaded) stops it all. */
+    send(message) {
+      if (this.dead) return;
+      if (this.runtime.isAlive && !this.runtime.isAlive()) return this.die("the extension was reloaded or removed");
+      let size;
+      if (message.kind === "chunk") {
+        if (this.lostStreams.get(message.session)?.has(message.stream)) return;
+        size = message.data.length;
+        if (this.outboxChars + size > SEND_QUEUE_MAX_CHARS) return this.refuseStream(message);
+      } else {
+        size = JSON.stringify(message).length;
+      }
+      this.outbox.push({ n: this.sentCount++, message, size });
+      this.outboxChars += size;
+      this.pump();
+    }
+    /** The send queue is full: this stream loses its audio from here on, and the daemon is told. */
+    refuseStream(chunk) {
+      const lost = this.lostStreams.get(chunk.session) ?? /* @__PURE__ */ new Set();
+      this.lostStreams.set(chunk.session, lost);
+      lost.add(chunk.stream);
+      this.log(`send queue full: audio of stream ${chunk.stream} is lost from chunk ${chunk.seq} on`);
+      const marker = {
+        type: "raw",
+        t: Date.now(),
+        kind: "lost_audio",
+        data: { reason: "relay_queue_full", stream: chunk.stream, first_seq: chunk.seq }
+      };
+      this.send({ kind: "events", session: chunk.session, events: [marker] });
+    }
+    pump() {
+      while (!this.dead && this.retryTimer === null && this.outbox.length > 0) this.dispatch(this.outbox.shift());
+    }
+    dispatch(item) {
+      let delivery;
+      try {
+        delivery = this.runtime.sendMessage(item.message);
+      } catch (error) {
+        return this.die(error);
+      }
+      delivery.then(
+        () => {
+          this.outboxChars -= item.size;
+          this.retryMs = 0;
+        },
+        (error) => {
+          if (this.dead) return;
+          if (isOrphaned(error) || this.runtime.isAlive?.() === false) return this.die(error);
+          this.retrying.push(item);
+          if (this.retryTimer !== null) return;
+          if (this.retryMs === 0) this.log("background unreachable, retrying", error);
+          this.retryMs = Math.min(SEND_RETRY_MAX_MS, this.retryMs ? this.retryMs * 2 : SEND_RETRY_START_MS);
+          this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            const again = this.retrying.splice(0).sort((a, b) => a.n - b.n);
+            this.outbox.unshift(...again);
+            this.pump();
+          }, this.retryMs);
+        }
+      );
+    }
+    /** The extension was reloaded under this page. Nothing can reach the background any more:
+     *  tell the page to stop its recorders (they would encode into nothing), stop everything here,
+     *  and go silent. Logged once. A reload of the page brings the new content scripts. */
+    die(reason) {
+      if (this.dead) return;
+      this.dead = true;
+      this.outbox.length = 0;
+      this.retrying.length = 0;
+      this.outboxChars = 0;
+      if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+      this.log("pleed: the extension was reloaded; recording of this page stopped. Reload the page.", reason);
+      const session = this.session;
+      if (session && session.phase !== "closed") {
+        this.clearTimers(session);
+        session.banner?.close();
+        session.banner = null;
+        session.buffer = [];
+        session.phase = "closed";
+        session.why = "ended";
+        this.toPage({ cmd: "stop", session: session.id });
+      }
+    }
+    toPage(message) {
+      this.win.postMessage(toPage(message), "*");
+    }
+    /** The platform settings. `"unknown"` when the background did not answer (in time, or sensibly):
+     *  ask again later. `null` only when this content script is orphaned. */
+    async fetchConfig() {
+      if (this.dead) return null;
+      let timer;
+      try {
+        const reply = await Promise.race([
+          this.runtime.sendMessage({ kind: "get_config" }),
+          new Promise((resolve) => timer = setTimeout(() => resolve(null), CONFIG_TIMEOUT_MS))
+        ]);
+        return isConfigReply(reply) ? reply : "unknown";
+      } catch (error) {
+        if (isOrphaned(error) || this.runtime.isAlive?.() === false) {
+          this.die(error);
+          return null;
+        }
+        this.log("no config from the background yet", error);
+        return "unknown";
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  };
+  function isOrphaned(error) {
+    return /context invalidated/i.test(error instanceof Error ? error.message : String(error));
+  }
+  function isConfigReply(value) {
+    if (typeof value !== "object" || value === null) return false;
+    const reply = value;
+    return typeof reply.paired === "boolean" && typeof reply.platforms === "object" && reply.platforms !== null && Array.isArray(reply.exclude);
+  }
+  if (typeof chrome !== "undefined" && chrome.runtime?.id) {
+    new Relay({
+      win: window,
+      runtime: {
+        id: chrome.runtime.id,
+        origin: chrome.runtime.getURL(""),
+        version: chrome.runtime.getManifest().version,
+        isAlive: () => {
+          try {
+            return Boolean(chrome.runtime?.id);
+          } catch {
+            return false;
+          }
+        },
+        sendMessage: (message) => chrome.runtime.sendMessage(message),
+        onMessage: chrome.runtime.onMessage
+      }
+    }).start();
+  }
+})();

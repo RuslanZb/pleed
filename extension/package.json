@@ -1,0 +1,25 @@
+{
+  "name": "pleed-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser extension for pleed: records each call participant separately and hands the audio to the local daemon.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "node build.mjs --target chrome && node build.mjs --target firefox"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.9",
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.8",
+    "jsdom": "^31.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

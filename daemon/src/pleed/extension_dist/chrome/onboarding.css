@@ -1,0 +1,115 @@
+/* The onboarding page. Components come from ui.css, colours from tokens.css. */
+
+body { min-height: 100vh; }
+
+.ob-top {
+  position: sticky; top: 0; z-index: 10; display: flex; align-items: center; height: 56px; padding: 0 var(--ct-space-3);
+  background: color-mix(in srgb, var(--ct-bg) 85%, transparent); backdrop-filter: saturate(1.4) blur(10px);
+  border-bottom: 1px solid var(--ct-border);
+}
+.ob-top .brand { font-size: var(--ct-text-lg); }
+
+.ob { max-width: 860px; margin: 0 auto; padding: var(--ct-space-5) var(--ct-space-3) var(--ct-space-5); }
+
+.ob-hero { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-bottom: var(--ct-space-4); }
+.ob-mark {
+  display: inline-flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: 16px;
+  color: var(--ct-accent-fg); background: linear-gradient(135deg, var(--ct-accent), color-mix(in srgb, var(--ct-accent) 55%, var(--ct-good)));
+  box-shadow: var(--ct-shadow-lg);
+}
+.ob-mark .icon { width: 30px; height: 30px; }
+.ob-hero h1 { font-size: 32px; font-weight: var(--ct-weight-strong); letter-spacing: -0.03em; }
+.lede { font-size: var(--ct-text-lg); color: var(--ct-fg-muted); max-width: 58ch; }
+
+/* ---- steps ---------------------------------------------------------------------------------------- */
+
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.step { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--ct-space-2); }
+.step-rail { position: relative; display: flex; justify-content: center; }
+.step-rail::after { content: ""; position: absolute; top: 44px; bottom: -4px; width: 2px; border-radius: 1px; background: var(--ct-border); }
+.step:last-child .step-rail::after { display: none; }
+.step-num {
+  position: relative; z-index: 1; width: 36px; height: 36px; margin-top: 18px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: var(--ct-weight-strong); font-variant-numeric: tabular-nums;
+  background: var(--ct-surface); color: var(--ct-fg-muted); border: 1px solid var(--ct-border-strong);
+  transition: background var(--ct-duration) var(--ct-ease), color var(--ct-duration) var(--ct-ease), border-color var(--ct-duration);
+}
+.step-num .icon { width: 18px; height: 18px; stroke-width: 2.4; }
+
+.step-body {
+  margin-bottom: var(--ct-space-2); padding: var(--ct-space-2) var(--ct-space-3) var(--ct-space-3);
+  border-radius: var(--ct-radius-lg); border: 1px solid var(--ct-border); background: var(--ct-surface); box-shadow: var(--ct-shadow-sm);
+  transition: border-color var(--ct-duration) var(--ct-ease), box-shadow var(--ct-duration) var(--ct-ease), opacity var(--ct-duration);
+}
+.step-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--ct-space-2); }
+.step-kicker { font-size: var(--ct-text-xs); font-weight: var(--ct-weight-medium); color: var(--ct-fg-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.step-head h2 { font-size: var(--ct-text-xl); font-weight: var(--ct-weight-strong); margin-top: 2px; }
+.step-status { flex: none; margin-top: 2px; }
+.step-desc { margin-top: 6px; color: var(--ct-fg-muted); max-width: 60ch; }
+.step-content { display: flex; flex-direction: column; gap: 12px; margin-top: var(--ct-space-2); }
+.step-content.row-gap { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 12px var(--ct-space-2); }
+
+.step[data-state="current"] .step-body, .step[data-state="fail"] .step-body, .step[data-state="checking"] .step-body {
+  border-color: color-mix(in srgb, var(--ct-accent) 45%, var(--ct-border)); box-shadow: 0 0 0 4px var(--ct-accent-soft), var(--ct-shadow-sm);
+}
+.step[data-state="current"] .step-num, .step[data-state="checking"] .step-num { background: var(--ct-accent); border-color: var(--ct-accent); color: var(--ct-accent-fg); }
+.step[data-state="fail"] .step-num { background: var(--ct-bad-soft); border-color: var(--ct-bad); color: var(--ct-bad); }
+.step[data-state="ok"] .step-num { background: var(--ct-good); border-color: var(--ct-good); color: var(--ct-bg); }
+.step[data-state="ok"] .step-rail::after { background: var(--ct-good); opacity: 0.5; }
+.step[data-state="ok"] .step-body { padding-bottom: var(--ct-space-2); }
+.step[data-state="locked"] .step-body { opacity: 0.6; box-shadow: none; background: transparent; }
+
+.os-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.os-label { font-size: var(--ct-text-sm); color: var(--ct-fg-muted); }
+.install { display: flex; flex-direction: column; gap: 12px; }
+.sub-step { display: flex; flex-direction: column; gap: 6px; }
+.sub-label { display: flex; align-items: flex-start; gap: var(--ct-space-1); font-size: var(--ct-text-sm); font-weight: var(--ct-weight-medium); }
+.sub-label.muted { font-weight: normal; margin-top: 4px; }
+.sub-num {
+  width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  font-size: var(--ct-text-xs); font-weight: var(--ct-weight-strong); background: var(--ct-accent-soft); color: var(--ct-accent);
+}
+.sub-label .link { font-weight: normal; }
+.sub-text { flex: 1; min-width: 0; padding-top: 1px; }
+.sub-text .link { margin-left: var(--ct-space-1); }
+.cmd { font-size: 13px; padding: 6px 6px 6px 12px; }
+/* The install command is long: it wraps at its spaces (after the «@»), never inside the URL or before
+   its closing quote; the prompt stays on the first line. Narrow screens may break anywhere. */
+.cmd { align-items: flex-start; }
+.cmd code, .cmd .cmd-prompt { overflow-wrap: normal; line-height: 1.6; padding-block: 4px; }
+.cmd .btn-icon { align-self: center; }
+.pairing .code-field input { width: 48px; height: 56px; font-size: 26px; }
+
+/* ---- done --------------------------------------------------------------------------------------- */
+
+.done {
+  display: flex; align-items: center; gap: var(--ct-space-2); margin: var(--ct-space-1) 0 0 56px; padding: var(--ct-space-2) var(--ct-space-3);
+  border-radius: var(--ct-radius-lg); border: 1px solid color-mix(in srgb, var(--ct-good) 40%, var(--ct-border));
+  background: linear-gradient(135deg, var(--ct-good-soft), var(--ct-surface) 80%);
+  animation: rise var(--ct-duration) var(--ct-ease);
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.done-mark { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--ct-good); color: var(--ct-bg); }
+.done-mark .icon { width: 22px; height: 22px; stroke-width: 2.4; }
+.done-text { flex: 1; min-width: 0; }
+.done-text h2 { font-size: var(--ct-text-lg); }
+.done-text p { color: var(--ct-fg-muted); font-size: var(--ct-text-sm); margin-top: 2px; }
+
+.ob-error { margin-bottom: var(--ct-space-3); }
+.done-text .field-error { margin-top: 4px; }
+.privacy { display: flex; align-items: center; gap: var(--ct-space-1); margin: var(--ct-space-4) 0 0 56px; color: var(--ct-fg-muted); font-size: var(--ct-text-sm); }
+
+@media (max-width: 600px) {
+  .ob { padding: var(--ct-space-3) var(--ct-space-2); }
+  .ob-hero h1 { font-size: var(--ct-text-2xl); }
+  .step { grid-template-columns: 32px minmax(0, 1fr); gap: var(--ct-space-1); }
+  .step-num { width: 30px; height: 30px; }
+  .step-body { padding: var(--ct-space-2); }
+  .step-head { flex-direction: column; gap: var(--ct-space-1); }
+  .done, .ob-error { margin-bottom: var(--ct-space-3); }
+.done-text .field-error { margin-top: 4px; }
+.privacy { margin-left: 0; flex-wrap: wrap; }
+  .pairing .code-field input { width: 40px; height: 48px; font-size: 22px; }
+  .cmd code { overflow-wrap: anywhere; }
+}

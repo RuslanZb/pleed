@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>pleed</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="style.css">
+  <!-- theme.js is a classic script on purpose: it pins the saved theme before the first paint. -->
+  <script src="theme.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="app.skip">Skip to content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" id="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">pleed</span>
+    </div>
+    <div id="status-chip" class="status-chip" role="status" aria-live="polite"></div>
+    <div class="topbar-actions">
+      <div id="theme-toggle" class="segmented segmented-icons" role="radiogroup"></div>
+      <label class="select-wrap compact">
+        <span class="visually-hidden" data-i18n="app.language">Interface language</span>
+        <select id="ui-language"></select>
+      </label>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav id="nav" class="sidenav" data-i18n-aria-label="app.sections"></nav>
+
+    <main id="main" tabindex="-1">
+      <div id="banner" class="banner" role="alert" hidden></div>
+
+      <div id="skeleton" class="skeleton" aria-hidden="true">
+        <div class="sk sk-title"></div>
+        <div class="sk sk-line"></div>
+        <div class="sk sk-card"></div>
+        <div class="sk sk-card"></div>
+      </div>
+
+      <section class="panel" id="panel-recording" data-panel="recording" hidden></section>
+      <section class="panel" id="panel-transcription" data-panel="transcription" hidden></section>
+      <section class="panel" id="panel-outputs" data-panel="outputs" hidden></section>
+      <section class="panel" id="panel-calendar" data-panel="calendar" hidden></section>
+      <section class="panel" id="panel-names" data-panel="names" hidden></section>
+      <section class="panel" id="panel-hooks" data-panel="hooks" hidden></section>
+      <section class="panel" id="panel-sessions" data-panel="sessions" hidden></section>
+      <section class="panel" id="panel-about" data-panel="about" hidden></section>
+    </main>
+  </div>
+
+  <div id="savebar" class="savebar" role="region" data-i18n-aria-label="save.region" hidden>
+    <div class="savebar-inner">
+      <span class="savebar-dot" aria-hidden="true"></span>
+      <span id="savebar-text" class="savebar-text"></span>
+      <span id="savebar-problems" class="savebar-problems"></span>
+      <span class="savebar-actions">
+        <button type="button" id="discard" class="btn btn-ghost" data-i18n="save.discard">Discard</button>
+        <button type="button" id="save" class="btn btn-primary">
+          <span data-i18n="save.save">Save</span>
+          <kbd id="save-shortcut" class="kbd"></kbd>
+        </button>
+      </span>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <dialog id="confirm" class="dialog">
+    <form method="dialog" class="dialog-body">
+      <h2 id="confirm-title" class="dialog-title"></h2>
+      <p id="confirm-text" class="dialog-text"></p>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn btn-ghost" id="confirm-cancel"></button>
+        <button value="ok" class="btn btn-primary" id="confirm-ok"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

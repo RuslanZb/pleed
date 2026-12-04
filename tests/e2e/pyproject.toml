@@ -1,0 +1,24 @@
+[project]
+name = "pleed-e2e"
+version = "0.0.0"
+description = "End-to-end acceptance harness for pleed: scripted Meet, Telemost and Zoom guests, audio, grader"
+requires-python = ">=3.11"
+dependencies = ["playwright>=1.48"]
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.9"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]

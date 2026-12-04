@@ -1,0 +1,104 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  daemon:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check
+      - name: Test
+        run: uv run pytest
+
+  # macOS runners are scarce and slow: this job runs only when started by hand (Actions > ci > Run workflow).
+  daemon-macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check
+      - name: Test
+        run: uv run pytest
+
+  extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Type-check
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build (chrome and firefox)
+        run: npm run build
+
+  # The wheel ships the built extension: build it, bundle it into the package, then pack.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - uses: astral-sh/setup-uv@v5
+      - name: Build and bundle the extension
+        working-directory: extension
+        run: |
+          npm ci
+          node scripts/bundle.mjs
+      - name: Build the wheel
+        working-directory: daemon
+        run: uv build
+      - name: The wheel carries the extension, model, license and settings page
+        working-directory: daemon
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
+          for needed in ("pleed/extension_dist/VERSION", "pleed/extension_dist/chrome/manifest.json", "pleed/extension_dist/firefox/manifest.json", "pleed/models/silero_vad.onnx", "pleed/models/LICENSE.silero-vad", "pleed/web/index.html"):
+              assert needed in names, needed
+          PY
+
+  e2e-harness:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tests/e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check
+      - name: Test (grader, script, cpu sampler)
+        run: uv run pytest

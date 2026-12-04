@@ -1,0 +1,13 @@
+[
+  {"type": "session_start", "protocol": 1, "session": "meet-20261203T101530-k3x7", "platform": "meet", "meeting_code": "abc-defg-hij", "title": "Weekly sync", "url": "https://meet.google.com/abc-defg-hij", "started_at": 1796292930000, "ext_version": "0.1.0", "browser": "chrome/120"},
+  {"type": "stream_added", "t": 1796292931000, "stream": "s0", "kind": "lane", "recorder_start": 1796292931010},
+  {"type": "stream_added", "t": 1796292931100, "stream": "s1", "kind": "participant", "participant": "p-alice", "recorder_start": 1796292931110},
+  {"type": "stream_added", "t": 1796292931200, "stream": "s2", "kind": "mic", "recorder_start": 1796292931210},
+  {"type": "directory", "t": 1796292932000, "entries": [{"participant": "p-alice", "name": "Alice", "sources": ["1234567890"], "avatar": "https://example.test/a.png"}, {"participant": "p-self", "name": "Me", "is_self": true}]},
+  {"type": "activity", "t": 1796292933000, "changes": [{"stream": "s0", "sources": ["1234567890"]}, {"stream": "s1", "sources": []}]},
+  {"type": "title", "t": 1796292934000, "title": "Weekly sync (renamed)"},
+  {"type": "raw", "t": 1796292935000, "kind": "meet_participants", "data": {"count": 2}},
+  {"type": "consent", "t": 1796292936000, "mode": "ask", "decision": "yes", "buffered_from": 1796292930000},
+  {"type": "stream_removed", "t": 1796292990000, "stream": "s1"},
+  {"type": "session_end", "t": 1796293000000, "reason": "left"}
+]

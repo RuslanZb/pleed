@@ -1,0 +1,79 @@
+{
+  "_note": "Synthetic goloom frames built from the recon message shapes; invented names and ids only.",
+  "hello": {
+    "uid": "00000000-0000-4000-8000-000000000001",
+    "hello": {
+      "participantMeta": { "name": "Ведущий", "role": "OWNER", "description": "", "sendAudio": true, "sendVideo": false },
+      "participantAttributes": { "name": "Ведущий", "role": "OWNER" },
+      "sendAudio": true,
+      "sendVideo": false,
+      "sendSharing": false,
+      "participantId": "11111111-aaaa-4000-8000-000000000001",
+      "roomId": "22222222-bbbb-4000-8000-000000000001",
+      "serviceName": "telemost",
+      "credentials": "FIXTURE-CREDENTIALS-DO-NOT-LEAK",
+      "sessionSecret": "FIXTURE-SESSION-SECRET-DO-NOT-LEAK"
+    }
+  },
+  "updateDescription": {
+    "uid": "00000000-0000-4000-8000-000000000002",
+    "updateDescription": {
+      "description": [
+        { "id": "p-anna", "meta": { "name": "Анна", "role": "MEMBER", "sendAudio": true, "sendVideo": false }, "sendAudio": true },
+        { "id": "p-boris", "meta": { "name": "Борис", "role": "MEMBER", "sendAudio": true, "sendVideo": true }, "sendAudio": true },
+        { "id": "p-noname", "meta": {} }
+      ]
+    }
+  },
+  "upsertDescription": {
+    "uid": "00000000-0000-4000-8000-000000000003",
+    "upsertDescription": {
+      "description": [
+        { "id": "p-vera", "meta": { "name": "Вера", "role": "MEMBER" } },
+        { "meta": { "name": "Без id" } }
+      ]
+    }
+  },
+  "removeDescription": {
+    "uid": "00000000-0000-4000-8000-000000000004",
+    "removeDescription": { "descriptionId": ["p-anna", "p-vera"] }
+  },
+  "slotsConfig": {
+    "uid": "00000000-0000-4000-8000-000000000005",
+    "slotsConfig": {
+      "key": 3,
+      "slots": [
+        { "selfView": {}, "vad": true },
+        { "participant": { "participantId": "p-boris" }, "vad": true, "pinned": false, "label": "Борис" },
+        { "participantVideoByMid": { "participantId": "p-anna", "mid": "video_AA" }, "vad": true, "pinned": false },
+        { "participant": { "participantId": "p-vera" }, "vad": false },
+        { "participant": { "participantId": "p-noname" } },
+        { "participantScreenSharingByMid": { "participantId": "p-boris", "mid": "video_AB" }, "vad": true },
+        { "participant": { "participantId": "p-boris" }, "vad": true },
+        { "empty": {} }
+      ]
+    }
+  },
+  "slotsConfigSilent": {
+    "uid": "00000000-0000-4000-8000-000000000006",
+    "slotsConfig": {
+      "slots": [
+        { "participant": { "participantId": "p-anna" }, "vad": false },
+        { "participant": { "participantId": "p-boris" } },
+        { "participant": { "participantId": "p-vera" }, "vad": "true" }
+      ]
+    }
+  },
+  "leaveRoom": {
+    "uid": "00000000-0000-4000-8000-000000000007",
+    "leaveRoom": {}
+  },
+  "ack": {
+    "uid": "00000000-0000-4000-8000-000000000008",
+    "ack": { "status": { "code": "OK" } }
+  },
+  "vadActivity": {
+    "uid": "00000000-0000-4000-8000-000000000009",
+    "vadActivity": { "active": true }
+  }
+}

@@ -1,0 +1,9 @@
+[
+  {"type": "session_start", "protocol": 1, "session": "telemost-20261204T090000-m4x2", "platform": "telemost", "meeting_code": "12345678901234", "title": "Planning", "url": "https://telemost.example.test/j/12345678901234", "started_at": 1796374800000, "ext_version": "0.2.0", "browser": "chrome/120"},
+  {"type": "stream_added", "t": 1796374801000, "stream": "mic", "kind": "mic", "recorder_start": 1796374801010},
+  {"type": "stream_added", "t": 1796374801100, "stream": "mix", "kind": "lane", "recorder_start": 1796374801110, "mixed": {"signal": "multi", "on_lag_ms": 350, "off_lag_ms": 1200}},
+  {"type": "stream_added", "t": 1796374801200, "stream": "mix2", "kind": "lane", "recorder_start": 1796374801210, "mixed": {"signal": "single", "on_lag_ms": 0, "off_lag_ms": 0}},
+  {"type": "directory", "t": 1796374802000, "entries": [{"participant": "p-anna", "name": "Анна", "sources": ["slot-1"]}, {"participant": "p-boris", "name": "Борис", "sources": ["slot-2"]}, {"participant": "p-self", "name": "Ведущий", "is_self": true}]},
+  {"type": "activity", "t": 1796374803000, "changes": [{"stream": "mix", "sources": ["slot-1", "slot-2"]}, {"stream": "mix2", "sources": ["slot-1"]}]},
+  {"type": "session_end", "t": 1796374900000, "reason": "left"}
+]

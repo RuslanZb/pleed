@@ -1,0 +1,68 @@
+[project]
+name = "pleed"
+version = "0.1.0"
+description = "Local daemon that transcribes per-participant call recordings captured by a browser extension"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.6",
+    "tomli-w>=1.0",
+    "platformdirs>=4.2",
+    "keyring>=25.0",
+    "starlette>=1.10.0",
+    "uvicorn>=0.55.0",
+    "av>=18.1.1",
+    "numpy>=2.4.6",
+    "onnxruntime>=1.18",
+    "jinja2>=3.1",
+    "typer>=0.29.3",
+    "rich>=13.7",
+    "httpx>=0.27",
+    "icalendar>=7,<8",
+    "recurring-ical-events>=3,<4",
+]
+
+[project.scripts]
+pleed = "pleed.cli:app"
+
+[project.optional-dependencies]
+mlx = ["mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'"]
+faster = ["faster-whisper>=1.0"]
+# The cloud engines need only httpx, a base dependency; the extras name them for install hints.
+openai = []
+groq = []
+deepgram = []
+elevenlabs = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "httpx2>=2.17.1",
+    "httpx>=0.27",
+    "ruff>=0.9",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.15,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "slow: long-running tests (run in CI)",
+    "local: needs a real model on this machine (skipped when it is not there)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PLW"]
+
+[tool.ruff.lint.per-file-ignores]
+# the dependency hook is installed before the other imports (see the top of cli.py)
+"src/pleed/cli.py" = ["E402"]

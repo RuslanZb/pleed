@@ -1,0 +1,26 @@
+---
+date: {{ meta.date | yaml }}
+duration: {{ meta.duration | yaml }}
+platform: {{ meta.platform | yaml }}
+meeting_code: {{ meta.meeting_code | yaml }}
+engine: {{ meta.engine | yaml }}
+model: {{ meta.model | yaml }}
+participants: {{ meta.participants | yaml }}
+attribution_coverage: {{ meta.attribution_coverage | yaml }}
+incomplete: {{ meta.incomplete | yaml }}
+{% if meta.calendar %}
+calendar:
+  label: {{ meta.calendar.label | yaml }}
+  event_title: {{ meta.calendar.event_title | yaml }}
+  invitees: {{ meta.calendar.invitees | yaml }}
+  agenda: {{ meta.calendar.agenda | yaml }}
+{% endif %}
+---
+
+# {{ meta.title | md_escape }}
+
+{% for block in blocks %}
+**{{ block.name | md_escape }}**
+{{ block.text }}
+
+{% endfor %}

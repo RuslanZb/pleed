@@ -1,0 +1,86 @@
+{
+  "rosterAdd": {
+    "evt": 7937,
+    "seq": 11,
+    "body": {
+      "add": [
+        { "id": 16778241, "dn2": "QW5uYSBUZXN0", "zoomID": "ZOOM-FAKE-1", "role": 1 },
+        { "id": 16779265, "dn2": "0JHQvtGA0LjRgQ==", "zoomID": "ZOOM-FAKE-2", "role": 0 },
+        { "id": 16780289, "dn2": "0JLQtdC00YPRidC40Lk=", "role": 0 }
+      ]
+    }
+  },
+  "rosterUpdateName": {
+    "evt": 7937,
+    "seq": 12,
+    "body": { "update": [{ "id": 16779265, "dn2": "0JDQvdC90LAg0KLQtdGB0YLQvtCy0LA=" }] }
+  },
+  "rosterUpdateNoName": {
+    "evt": 7937,
+    "seq": 13,
+    "body": { "update": [{ "id": 16778241, "muted": true }] }
+  },
+  "rosterBadName": {
+    "evt": 7937,
+    "seq": 14,
+    "body": { "add": [{ "id": 16781313, "dn2": "***not base64***" }, { "id": 16782337, "dn2": "/w==" }] }
+  },
+  "rosterRemove": {
+    "evt": 7937,
+    "seq": 15,
+    "body": { "remove": [{ "id": 16778241 }, { "id": 16779265 }] }
+  },
+  "rosterBig": {
+    "evt": 7937,
+    "seq": 16,
+    "body": { "add": [{ "id": 4294968321, "dn2": "QW5uYSBUZXN0" }] }
+  },
+  "speakersOne": { "evt": 12033, "seq": 21, "body": { "asn1": 16778241, "asn2": 0, "asn3": 0 } },
+  "speakersThree": { "evt": 12033, "seq": 22, "body": { "asn1": 16779265, "asn2": 16778241, "asn3": 16780289 } },
+  "speakersGaps": { "evt": 12033, "seq": 23, "body": { "asn1": 0, "asn3": 16780289, "asn2": 16779265 } },
+  "associate": {
+    "evt": 32769,
+    "seq": 31,
+    "body": {
+      "associate": [
+        { "media_type": 1, "mid": "3", "user_id": { "node_id": 16778240, "is_current": true }, "ssrcs": { "rtp": 111 } },
+        { "media_type": 1, "mid": "4", "user_id": { "node_id": 16779264, "is_current": true }, "ssrcs": { "rtp": 112 } },
+        { "media_type": 2, "mid": 5, "user_id": { "node_id": 16780288, "is_current": true } }
+      ]
+    }
+  },
+  "associateNested": {
+    "evt": 32770,
+    "seq": 32,
+    "body": {
+      "action": 2,
+      "data": {
+        "associate": [{ "media_type": 1, "mid": "3", "user_id": { "node_id": 16779264, "is_current": true } }]
+      }
+    }
+  },
+  "associateDetach": {
+    "evt": 32770,
+    "seq": 33,
+    "body": {
+      "associate": [
+        { "media_type": 1, "mid": "3", "user_id": { "node_id": 16778240, "is_current": false } },
+        { "media_type": 1, "mid": "4" }
+      ]
+    }
+  },
+  "negotiationNoAssociate": { "evt": 32769, "seq": 34, "body": { "sdp": "v=0 FAKE", "type": "offer" } },
+  "mediaKey": {
+    "evt": 12039,
+    "seq": 41,
+    "body": { "encryptKey": "KEY-NOT-REAL", "additionalType": 0 }
+  },
+  "sidecar": { "evt": 4339, "seq": 42, "body": { "x": 1 } },
+  "unknown": { "evt": 99999, "seq": 43, "body": { "secret": "KEY-NOT-REAL" } },
+  "noEvt": { "seq": 44, "body": {} },
+  "stringEvt": { "evt": "7937", "seq": 45, "body": {} },
+  "rtChannelSpeakers": { "evt": 12033, "seq": 51, "body": { "asn1": 16778241 } },
+  "rtChannelKey": { "evt": 12039, "seq": 52, "body": { "encryptKey": "KEY-NOT-REAL" } },
+  "badJson": "{bad",
+  "binaryPing": [0, 1, 2, 3]
+}

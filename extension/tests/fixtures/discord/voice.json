@@ -1,0 +1,74 @@
+{
+  "_note": "Synthetic Discord voice-gateway frames built from the recon shapes; fake snowflake-like ids and fake secrets only.",
+  "hello": { "op": 8, "d": { "v": 8, "heartbeat_interval": 13750 } },
+  "identify": {
+    "op": 0,
+    "d": {
+      "server_id": "111111111111111111",
+      "channel_id": "222222222222222222",
+      "user_id": "333333333333333333",
+      "session_id": "SESSION-NOT-REAL",
+      "token": "TOKEN-NOT-REAL",
+      "video": true,
+      "streams": [{ "type": "video", "rid": "100", "quality": 100 }]
+    }
+  },
+  "identifyDm": {
+    "op": 0,
+    "d": {
+      "server_id": "222222222222222222",
+      "channel_id": "222222222222222222",
+      "user_id": "333333333333333333",
+      "session_id": "SESSION-NOT-REAL",
+      "token": "TOKEN-NOT-REAL"
+    }
+  },
+  "identifyPaddingServer": {
+    "op": 0,
+    "d": { "server_id": "default", "channel_id": "222222222222222222", "user_id": "333333333333333333", "token": "TOKEN-NOT-REAL" }
+  },
+  "identifyPaddingChannel": {
+    "op": 0,
+    "d": { "server_id": "111111111111111111", "channel_id": "", "user_id": "333333333333333333", "token": "TOKEN-NOT-REAL" }
+  },
+  "identifyPaddingUuid": {
+    "op": 0,
+    "d": { "server_id": "{00000000-0000-4000-8000-000000000001}", "channel_id": "{00000000-0000-4000-8000-000000000002}", "token": "TOKEN-NOT-REAL" }
+  },
+  "identifyPaddingUser": {
+    "op": 0,
+    "d": { "server_id": "111111111111111111", "channel_id": "222222222222222222", "user_id": "default", "token": "TOKEN-NOT-REAL" }
+  },
+  "resume": {
+    "op": 7,
+    "d": { "server_id": "111111111111111111", "session_id": "SESSION-NOT-REAL", "token": "TOKEN-NOT-REAL", "seq_ack": 12 }
+  },
+  "resumePaddingServer": {
+    "op": 7,
+    "d": { "server_id": "default", "session_id": "SESSION-NOT-REAL", "token": "TOKEN-NOT-REAL", "seq_ack": 12 }
+  },
+  "ready": {
+    "op": 2,
+    "d": { "ssrc": 4001, "ip": "192.0.2.10", "port": 50001, "modes": ["aead_aes256_gcm_rtpsize"], "streams": [] }
+  },
+  "sessionDescription": {
+    "op": 4,
+    "d": { "mode": "aead_aes256_gcm_rtpsize", "secret_key": [1, 2, 3, 4], "audio_codec": "opus", "dave_protocol_version": 1 }
+  },
+  "heartbeatAck": { "op": 6, "d": 1733300000000 },
+  "speaking": { "op": 5, "d": { "speaking": 1, "delay": 0, "ssrc": 4002, "user_id": "444444444444444444" } },
+  "speakingOff": { "op": 5, "d": { "speaking": 0, "ssrc": 4002, "user_id": "444444444444444444" } },
+  "speakingOwn": { "op": 5, "d": { "speaking": 1, "delay": 0, "ssrc": 4001 } },
+  "speakingBadUser": { "op": 5, "d": { "speaking": 1, "ssrc": 4002, "user_id": "default" } },
+  "speakingBadSsrc": { "op": 5, "d": { "speaking": 1, "ssrc": "4002", "user_id": "444444444444444444" } },
+  "connected": { "op": 11, "d": { "user_ids": ["333333333333333333", "444444444444444444", "555555555555555555"] } },
+  "connectedWithPadding": { "op": 11, "d": { "user_ids": ["444444444444444444", "default", "", 7, "555555555555555555"] } },
+  "connectedNoList": { "op": 11, "d": {} },
+  "disconnected": { "op": 13, "d": { "user_id": "444444444444444444" } },
+  "disconnectedBad": { "op": 13, "d": { "user_id": "default" } },
+  "flags": { "op": 18, "d": { "user_id": "444444444444444444", "flags": 2 } },
+  "binaryMarkers": {
+    "_note": "Binary frames (MLS/DAVE opcodes 21-31, media) arrive as ArrayBuffer/Blob; the tests build them from these bytes.",
+    "bytes": [0, 1, 21, 255, 0, 7]
+  }
+}
