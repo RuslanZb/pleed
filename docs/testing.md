@@ -307,7 +307,7 @@ On 2026-12-05, both modes were run in a Telemost training room with stock Google
 | Check | Result |
 |---|---|
 | Record from my tab | The confirmation started separate remote mix and transmitted microphone tracks. A synthetic marker played before confirmation was absent from both. The daemon refused a simultaneous guest request for the same room. |
-| Invite a visible recorder | A separate guest with the configured transcription label appeared in the ordinary participant's roster. Admission and the remote track led to one mix stream. The marker played into the ordinary participant's muted microphone was absent, and their speech reached the recorder after unmuting. |
+| Invite a bot | A separate guest with the configured transcription label appeared in the ordinary participant's roster. Admission and the remote track led to one mix stream. The marker played into the ordinary participant's muted microphone was absent, and their speech reached the recorder after unmuting. |
 | Stop and process | A repeat invite returned the active guest. Stopping in the ordinary popup drained and closed the guest without disconnecting the other participants. Both sessions reached local GigaAM v4 RNN-T and produced Markdown and JSON, each with two test utterances under the expected speakers. |
 
 Automated tests cover all three legacy start modes with the chooser enabled, admission gating, excluded rooms, attempt-scoped ingest, isolation of role metadata and interrupted attempt status. Live acceptance covered one guest-enabled `telemost.yandex.ru` room. Rooms with required sign-in, a mediated lobby or a provider-enforced recording restriction, reconnect behavior and the alternate Telemost host need separate live acceptance.

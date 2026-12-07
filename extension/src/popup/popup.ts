@@ -87,8 +87,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
   let shownKey = "";
   let inFlight: Promise<void> | null = null;
   let api: DaemonClient | null = null;
-  let selected: "guest" | "personal" | undefined;
-  let selectedRoom: string | null = null;
+  let personalChoice: { tabId: number; url: string | undefined; session: string } | null = null;
   let starting = false;
   let startError: string | null = null;
   let destroyed = false;
@@ -177,7 +176,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
 
   /** The only caller of Native Messaging. The requested recording is dispatched after the
    * session, pairing and current settings have all been rechecked, never from a poll. */
-  async function startOffline(v: View, action: StartAction): Promise<void> {
+  async function startOffline(v: View, action: StartAction, expectedSession?: string): Promise<void> {
     if (starting || !v.canLaunch || v.tabId === undefined || !v.tabUrl) return;
     const tabId = v.tabId;
     const unchanged = async () => {
@@ -191,9 +190,10 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     try {
       const prepare = async () => {
         await unchanged();
-        const session = action === "guest" ? null
-          : (await env.sendToTab<PageSessionReply>(tabId, { kind: "page_session" }))?.session;
-        if (action !== "guest" && !session) throw new Error("call_changed");
+        const session = (await env.sendToTab<PageSessionReply>(tabId, { kind: "page_session" }))?.session;
+        if (action !== "guest" && (!session || expectedSession !== undefined && expectedSession !== session)) {
+          throw new Error("call_changed");
+        }
         const client = await daemonClient(env);
         if (!client.paired || destroyed || !await env.startLocalDaemon?.()) throw new Error("launch_failed");
         const health = await client.api.health();
@@ -221,11 +221,13 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       if (destroyed) return;
       if (action === "guest") {
         await prepared.api.guestCommand(v.room!, true);
+        await dismissPageChoice(tabId, prepared.session);
       } else {
         const reply = await env.sendToTab<{ ok?: boolean; error?: string }>(
           tabId, { kind: action, expectedSession: prepared.session! },
         );
         if (!reply?.ok) throw new Error(reply?.error ?? "call_changed");
+        if (action === "record_personal") personalChoice = null;
       }
     } catch (error) {
       const reason = reasonOf(error);
@@ -238,6 +240,10 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       starting = false;
       if (view && !destroyed) render(view);
     }
+  }
+
+  async function dismissPageChoice(tabId: number, session: string | null | undefined): Promise<void> {
+    if (session) await env.sendToTab(tabId, { kind: "dismiss_recording_choice", expectedSession: session });
   }
 
   async function refresh(): Promise<void> {
@@ -353,66 +359,76 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
 
   function choiceHero(v: View, room: string): HTMLElement {
     const entry = v.platforms?.telemost;
-    if (selectedRoom !== room) {
-      selectedRoom = room;
-      selected = undefined;
-    }
     const guest = v.guest;
     const active = guest && guest.state !== "stopped" && guest.state !== "failed";
+    const confirming = personalChoice && personalChoice.tabId === v.tabId && personalChoice.url === v.tabUrl
+      && v.page?.state === "choose" ? personalChoice : null;
     const error = h("div", { class: "field-error", hidden: true, attrs: { role: "alert" } });
-    const selector = h("select", { attrs: { "aria-label": tr("recorder_choice") } },
-      h("option", { value: "guest", disabled: !entry?.guest_available }, tr("recorder_guest")),
-      h("option", { value: "personal" }, tr("recorder_personal")),
-    );
-    selector.value = selected ?? (entry?.guest_available ? "guest" : "personal");
-    selector.disabled = starting;
-    const button = h("button", { type: "button", class: `btn btn-xl ${active ? "btn-stop" : "btn-record"}` });
-    const hint = h("p", { class: "empty-line" });
-    function update(): void {
-      const personal = selector.value === "personal";
-      hint.textContent = personal ? tr("recorder_notice") : entry?.guest_name ?? "";
-      button.textContent = personal ? tr("recorder_confirm") : tr("recorder_invite");
-      button.disabled = starting || (personal ? v.page?.state !== "choose" : !entry?.guest_available);
-    }
-    selector.addEventListener("change", () => {
-      selected = selector.value === "guest" ? "guest" : "personal";
+    const buttons: HTMLButtonElement[] = [];
+    async function run(action: () => Promise<void>): Promise<void> {
+      const previous = buttons.map((button) => button.disabled);
+      buttons.forEach((button) => { button.disabled = true; });
       error.hidden = true;
-      update();
-    });
-    update();
-    if (active) {
-      button.textContent = tr("stop_button");
-      button.disabled = guest.state === "saving";
-    }
-    button.addEventListener("click", () => {
-      button.disabled = true;
-      error.hidden = true;
-      if (v.canLaunch) {
-        void startOffline(v, selector.value === "guest" ? "guest" : "record_personal");
-        return;
-      }
-      void (async () => {
-        if (active || selector.value === "guest") {
-          await api?.guestCommand(room, !active);
-        } else {
-          const tab = await env.activeTabId();
-          const reply = tab === undefined ? undefined
-            : await env.sendToTab<{ ok?: boolean; error?: string }>(tab, { kind: "record_personal" });
-          if (!reply?.ok) throw new Error(reply?.error ?? "unavailable");
-        }
+      try {
+        await action();
         setTimeout(() => void refresh(), AFTER_COMMAND_MS);
-      })().catch((failure: unknown) => {
+      } catch (failure) {
         error.textContent = recorderErrorText(lang, reasonOf(failure));
         error.hidden = false;
-        if (active) button.disabled = false;
-        else update();
+        buttons.forEach((button, index) => { button.disabled = previous[index]!; });
+      }
+    }
+    function action(label: StringKey, style: string, disabled: boolean, click: () => Promise<void>): void {
+      const button = h("button", { type: "button", class: `btn btn-xl ${style}`, disabled: starting || disabled }, tr(label));
+      button.addEventListener("click", () => void run(click));
+      buttons.push(button);
+    }
+    async function currentTab(): Promise<number> {
+      const [tabId, url] = await Promise.all([env.activeTabId(), env.activeTabUrl()]);
+      if (destroyed || tabId === undefined || tabId !== v.tabId || url !== v.tabUrl) throw new Error("call_changed");
+      return tabId;
+    }
+
+    if (active) {
+      action("stop_button", "btn-stop", guest.state === "saving", async () => { await api?.guestCommand(room, false); });
+    } else if (confirming) {
+      action("recorder_confirm", "btn-record", false, async () => {
+        if (v.canLaunch) return startOffline(v, "record_personal", confirming.session);
+        const tabId = await currentTab();
+        const reply = await env.sendToTab<{ ok?: boolean; error?: string }>(
+          tabId, { kind: "record_personal", expectedSession: confirming.session },
+        );
+        if (!reply?.ok) throw new Error(reply?.error ?? "call_changed");
+        personalChoice = null;
       });
-    });
+      action("recorder_back", "btn-ghost", false, async () => {
+        personalChoice = null;
+        if (view) render(view);
+      });
+    } else {
+      action("recorder_personal", "btn-stop", v.page?.state !== "choose", async () => {
+        const tabId = await currentTab();
+        const session = (await env.sendToTab<PageSessionReply>(tabId, { kind: "page_session" }))?.session;
+        if (!session) throw new Error("call_changed");
+        personalChoice = { tabId, url: v.tabUrl, session };
+        if (view) render(view);
+      });
+      action("recorder_guest", "btn-record", !entry?.guest_available, async () => {
+        if (v.canLaunch) return startOffline(v, "guest");
+        const tabId = await currentTab();
+        const session = (await env.sendToTab<PageSessionReply>(tabId, { kind: "page_session" }))?.session;
+        await currentTab();
+        await api?.guestCommand(room, true);
+        await dismissPageChoice(tabId, session);
+      });
+    }
     const state = guest ? tr(`recorder_${guest.state}` as StringKey) : tr("recorder_choice");
+    const hint = confirming ? tr("recorder_notice") : entry?.guest_name;
     return heroShell(
       "ready", icon("check"), [state],
       active ? guest.name : guest?.error ? recorderErrorText(lang, guest.error) : null,
-      active ? null : selector, active ? null : hint, button, error,
+      !active && hint ? h("p", { class: "empty-line" }, hint) : null,
+      h("div", { class: "choice-actions" }, ...buttons), error,
     );
   }
 
@@ -621,7 +637,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       { id: "top", key: env.extensionVersion, build: () => [topBar()] },
       { id: "perms", key: v.missing, build: () => [v.missing.length > 0 ? permissionsCard(v.missing) : null] },
       { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
-      { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost, v.tabId, v.tabUrl, v.canLaunch, starting], build: () => hero(v) },
+      { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost, v.tabId, v.tabUrl, v.canLaunch, starting, personalChoice], build: () => hero(v) },
       { id: "start", key: [starting, startError], build: () => [
         starting ? h("div", { class: "note", attrs: { role: "status" } }, tr("recorder_launching"))
           : startError ? h("div", { class: "note bad", attrs: { role: "alert" } }, recorderErrorText(lang, startError)) : null,

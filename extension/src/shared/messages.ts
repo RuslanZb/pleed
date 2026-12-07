@@ -67,6 +67,14 @@ interface PersonalStartMessage {
   title: string;
 }
 
+interface PrepareRecordingChoiceMessage {
+  kind: "prepare_recording_choice";
+}
+
+interface InviteGuestMessage {
+  kind: "invite_guest";
+}
+
 /** The popup: the user dismissed the «reload open call tabs» hint. */
 export interface DismissReloadMessage {
   kind: "dismiss_reload";
@@ -81,6 +89,8 @@ export type ToBackground =
   | AuthChangedMessage
   | DismissReloadMessage
   | PersonalStartMessage
+  | PrepareRecordingChoiceMessage
+  | InviteGuestMessage
   | SetPlatformStartMessage;
 
 export interface ConfigReply {
@@ -116,10 +126,15 @@ export interface OkReply {
   refused?: boolean;
 }
 
+export interface RecordingChoiceReply extends OkReply {
+  error?: string;
+}
+
 /** Popup -> the call page of the active tab. */
 export type ToPage =
   | { kind: "record_start"; expectedSession?: string } // «Record this call»
   | { kind: "record_personal"; expectedSession?: string }
+  | { kind: "dismiss_recording_choice"; expectedSession: string }
   | { kind: "guest_start" }
   | { kind: "guest_status" }
   | { kind: "record_stop" } // «Stop»
@@ -197,6 +212,8 @@ export const FROM_CONTENT_SCRIPTS: ReadonlySet<ToBackground["kind"]> = new Set([
   "get_config",
   "set_platform_start",
   "personal_start",
+  "prepare_recording_choice",
+  "invite_guest",
 ]);
 const FROM_EXTENSION_PAGES: ReadonlySet<ToBackground["kind"]> = new Set(["auth_changed", "get_status", "dismiss_reload"]);
 
@@ -237,6 +254,8 @@ export function isToBackground(message: unknown): message is ToBackground {
     kind === "auth_changed" ||
     kind === "dismiss_reload" ||
     kind === "personal_start" ||
+    kind === "prepare_recording_choice" ||
+    kind === "invite_guest" ||
     kind === "set_platform_start"
   );
 }

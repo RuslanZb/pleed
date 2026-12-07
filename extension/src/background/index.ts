@@ -9,6 +9,7 @@ import { openOnboardingOnInstall } from "./welcome";
 import { missingOrigins, watchPermissions } from "../shared/permissions";
 import { isAllowedSender, isToBackground, type ToPage } from "../shared/messages";
 import { uiLang } from "../popup/i18n";
+import { nativeLauncher } from "./native-launch";
 
 const ALARM = "pleed-tick";
 
@@ -23,6 +24,8 @@ const ready: Promise<Controller> = (async () => {
     render: applyBadge,
     missingOrigins: () => missingOrigins(chrome.permissions, chrome.runtime.getManifest() as { host_permissions?: string[] }, { ignorePorts: chrome.runtime.getURL("").startsWith("moz-extension:") }),
     lang: uiLang(),
+    startLocalDaemon: nativeLauncher(),
+    extensionVersion: chrome.runtime.getManifest().version,
     // The relay of the frame that owns the session answers (the top frame for Meet, an iframe for
     // Telemost and Zoom); it takes commands from the extension itself only.
     askTab: (tabId, frameId) => chrome.tabs.sendMessage(tabId, { kind: "page_session" } satisfies ToPage, { frameId }),

@@ -109,7 +109,7 @@ pleed extension native-host install
 
 For the Chrome Web Store build, pass `--extension-id` with the ID on the pleed card in `chrome://extensions`. This registers the launcher for the current Windows user and one Chrome extension. The pleed task will no longer run at login or on a timer.
 
-With the daemon stopped, a recording action in the pleed popup starts it and then continues with the action you selected. Tell the participants before confirming a recording from your own Telemost tab. Opening the browser, a page, or the popup leaves the daemon stopped. To start it yourself, run `schtasks /Run /TN pleed`.
+With the daemon stopped, a recording action in the pleed popup starts it and then continues with the action you selected. With the Telemost chooser enabled, you can also invite the bot or confirm a personal recording from the offer in the call. Tell the participants before confirming a recording from your own tab. Opening the browser, a call, or the popup leaves the daemon stopped. To start it yourself, run `schtasks /Run /TN pleed`.
 
 Run `pleed extension native-host uninstall` to remove Chrome's launch access. The task remains available for manual starts and your data is kept.
 

@@ -28,6 +28,7 @@ import {
   isPageSessionReply,
   type ConfigReply,
   type OkReply,
+  type RecordingChoiceReply,
   type StatusReply,
   type TabState,
   type ToBackground,
@@ -36,6 +37,7 @@ import { DAEMON_KIND, originKind, platformOfUrl } from "../shared/permissions";
 import type { StartMode } from "../shared/protocol";
 import type { Lang } from "../popup/i18n";
 import { telemostRoomUrl } from "../shared/recording-choice";
+import { BUILD_ID, buildStale } from "../shared/build";
 
 export interface ControllerDeps {
   local: KeyValueStore;
@@ -53,6 +55,8 @@ export interface ControllerDeps {
    *  Rejects when that frame has no relay (it left the call page). Without it a loading tab counts
    *  as gone. */
   askTab?: (tabId: number, frameId: number) => Promise<unknown>;
+  startLocalDaemon?: () => Promise<boolean>;
+  extensionVersion?: string;
   now?: () => number;
   schedule?: (callback: () => void, ms: number) => unknown;
 }
@@ -197,6 +201,18 @@ export class Controller {
           return { error: error instanceof DaemonError ? error.message : "unavailable" };
         }
       }
+      case "prepare_recording_choice":
+        return this.prepareRecordingChoice(senderUrl);
+      case "invite_guest": {
+        const url = telemostRoomUrl(senderUrl);
+        if (!url || !this.auth.token || this.config.recorder) return { ok: false, error: "unavailable" };
+        try {
+          await this.api.guestCommand(url, true);
+          return { ok: true };
+        } catch (error) {
+          return { ok: false, error: error instanceof DaemonError ? error.message : "unavailable" };
+        }
+      }
       case "set_platform_start":
         return { ok: await this.setPlatformStart(message.platform, message.start, senderUrl) } satisfies OkReply;
       case "dismiss_reload":
@@ -213,6 +229,36 @@ export class Controller {
         void this.kick();
         return { ok: true } satisfies OkReply;
       }
+    }
+  }
+
+  /** Called by the isolated-world banner after a user action, never on a join or a poll. */
+  private async prepareRecordingChoice(senderUrl: string | undefined): Promise<RecordingChoiceReply> {
+    if (!telemostRoomUrl(senderUrl) || !this.auth.token || this.config.recorder) return { ok: false, error: "unavailable" };
+    const api = this.api;
+    try {
+      let health;
+      try {
+        health = await api.health();
+      } catch (error) {
+        if (!(error instanceof DaemonError) || error.kind !== "unreachable" || !await this.deps.startLocalDaemon?.()) {
+          return { ok: false, error: "launch_failed" };
+        }
+        health = await api.health();
+        if (this.deps.extensionVersion && health.version !== this.deps.extensionVersion) return { ok: false, error: "launch_failed" };
+      }
+      if (api !== this.api || !health.ok || stateFromHealth(health).kind !== "ok") return { ok: false, error: "launch_failed" };
+      const config = await refreshConfig(api, this.deps.local);
+      if (api !== this.api || buildStale(BUILD_ID, config.bundled_builds)) return { ok: false, error: "launch_failed" };
+      this.config = config;
+      if (!config.platforms.telemost?.enabled || !config.platforms.telemost.choose_recorder || config.recorder) {
+        return { ok: false, error: "unavailable" };
+      }
+      this.notBefore = 0;
+      void this.kick();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof DaemonError && error.kind === "unauthorized" ? "unavailable" : "launch_failed" };
     }
   }
 

@@ -47,11 +47,12 @@ describe("Windows on-demand actions", () => {
     return env;
   }
 
-  function choosePersonal(root: HTMLElement): HTMLButtonElement {
-    const selector = root.querySelector("select")!;
-    selector.value = "personal";
-    selector.dispatchEvent(new Event("change"));
-    return root.querySelector<HTMLButtonElement>(".btn-record")!;
+  async function choosePersonal(root: HTMLElement): Promise<HTMLButtonElement> {
+    const button = [...root.querySelectorAll<HTMLButtonElement>(".choice-actions button")]
+      .find((button) => button.textContent === "Record from my tab")!;
+    button.click();
+    await settle(vi);
+    return root.querySelector<HTMLButtonElement>(".choice-actions .btn-record")!;
   }
 
   it("only wakes from a click and starts the chosen personal recording once", async () => {
@@ -59,7 +60,9 @@ describe("Windows on-demand actions", () => {
     const root = await open(env);
     await vi.advanceTimersByTimeAsync(4000);
     expect(env.startLocalDaemon).not.toHaveBeenCalled();
-    const button = choosePersonal(root);
+    const button = await choosePersonal(root);
+    expect(button.textContent).toContain("Start recording");
+    expect(env.startLocalDaemon).not.toHaveBeenCalled();
     button.click();
     button.click();
     await settle(vi);
@@ -73,7 +76,9 @@ describe("Windows on-demand actions", () => {
   it("wakes for the invitation and continues with only the original guest action", async () => {
     const env = await offlineTelemost();
     const root = await open(env);
-    root.querySelector<HTMLButtonElement>(".btn-record")!.click();
+    const invite = root.querySelector<HTMLButtonElement>(".choice-actions .btn-record")!;
+    expect(invite.textContent).toBe("Invite a bot");
+    invite.click();
     await settle(vi);
     expect(env.startLocalDaemon).toHaveBeenCalledTimes(1);
     expect(env.daemon.called("POST", "/v1/recorder")).toMatchObject([
@@ -94,7 +99,7 @@ describe("Windows on-demand actions", () => {
         return true;
       };
       const root = await open(env);
-      choosePersonal(root).click();
+      (await choosePersonal(root)).click();
       await settle(vi);
       expect(env.toTabs.some(({ message }) => message.kind === "record_personal")).toBe(false);
       expect(env.daemon.called("POST", "/v1/recorder")).toHaveLength(0);

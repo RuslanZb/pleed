@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { showConsentBanner, type BannerResult } from "../src/content/consent";
+import { showConsentBanner, showRecordingChoiceBanner, type BannerResult } from "../src/content/consent";
 import { pickLang } from "../src/shared/lang";
 import { MAX_BUFFER_MS } from "../src/content/relay";
 import { makeRig } from "./page-helpers";
@@ -13,6 +13,24 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   document.documentElement.replaceChildren(document.createElement("body"));
+});
+
+describe("Telemost choice banner", () => {
+  it("offers both actions in Russian and ignores synthetic page clicks", () => {
+    const onChoose = vi.fn(async () => ({ ok: true }));
+    const banner = showRecordingChoiceBanner({
+      doc: document, language: "ru-RU", guestAvailable: true, onChoose, onDismiss: () => undefined,
+    });
+    const [, personal, guest] = banner.root.querySelectorAll("button");
+    expect(personal?.textContent).toBe("Записать с моей вкладки");
+    expect(guest?.textContent).toBe("Пригласить бота");
+    expect(banner.host.shadowRoot).toBeNull();
+    personal?.click();
+    guest?.click();
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(banner.root.textContent).not.toContain("Участники предупреждены");
+    banner.close();
+  });
 });
 
 describe("consent banner", () => {

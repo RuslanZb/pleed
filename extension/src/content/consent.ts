@@ -24,6 +24,8 @@
  */
 
 import { pickLang, type Lang } from "../shared/lang";
+import { recordingChoiceText } from "../shared/recording-choice-text";
+import type { RecordingChoiceReply } from "../shared/messages";
 
 export type BannerDecision = "yes" | "no";
 
@@ -47,6 +49,15 @@ export interface Banner {
   /** The closed shadow root, exposed to the creator only. */
   root: ShadowRoot;
   close(): void;
+}
+
+export interface RecordingChoiceBannerOptions {
+  doc: Document;
+  language: string;
+  guestAvailable: boolean;
+  guestName?: string;
+  onChoose(choice: "personal" | "guest"): Promise<RecordingChoiceReply>;
+  onDismiss(): void;
 }
 
 const ACCENT = "#4f46e5";
@@ -167,17 +178,7 @@ export function showConsentBanner(options: BannerOptions): Banner {
   const platform = bannerPlatformName(options.platform, lang);
   const inPlatform = platformAfterPreposition(options.platform, lang);
 
-  // The host carries the position and the width: a fixed box at `left: 50%` would otherwise
-  // shrink to the free half of a narrow window.
-  const host = styled(doc, "div", {
-    position: "fixed",
-    top: "16px",
-    left: "50%",
-    transform: "translateX(-50%)",
-    width: "470px",
-    maxWidth: "calc(100vw - 32px)",
-    zIndex: "2147483647",
-  });
+  const host = bannerHost(doc);
   try {
     return build(options, host, text, platform, inPlatform);
   } catch (error) {
@@ -186,15 +187,20 @@ export function showConsentBanner(options: BannerOptions): Banner {
   }
 }
 
-function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[Lang], platform: string, inPlatform: string): Banner {
-  const { doc } = options;
-  const root = host.attachShadow({ mode: "closed" });
-  const motion = !prefersReducedMotion(doc);
-  // Forced colors (Windows high contrast) replace author backgrounds, which would make the switch's
-  // on and off look the same. The CSSOM has no `@media (forced-colors)`: read it once and give the
-  // track and knob system colours and a border instead. The normal look is untouched.
-  const forced = mediaMatches(doc, "(forced-colors: active)");
+function bannerHost(doc: Document): HTMLElement {
+  // A fixed box at `left: 50%` would otherwise shrink to the free half of a narrow window.
+  return styled(doc, "div", {
+    position: "fixed",
+    top: "16px",
+    left: "50%",
+    transform: "translateX(-50%)",
+    width: "470px",
+    maxWidth: "calc(100vw - 32px)",
+    zIndex: "2147483647",
+  });
+}
 
+function bannerPanel(doc: Document, title: string): HTMLElement {
   const box = styled(doc, "div", {
     boxSizing: "border-box",
     width: "100%",
@@ -209,7 +215,34 @@ function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[La
   box.style.setProperty("backdrop-filter", "blur(18px) saturate(1.4)");
   box.style.setProperty("-webkit-backdrop-filter", "blur(18px) saturate(1.4)");
   box.setAttribute("role", "dialog");
-  box.setAttribute("aria-label", text.question(inPlatform));
+  box.setAttribute("aria-label", title);
+  return box;
+}
+
+function bannerButton(doc: Document, caption: string, primary: boolean): HTMLButtonElement {
+  const element = styled(doc, "button", {
+    minHeight: "44px",
+    padding: "8px 16px",
+    border: "0",
+    borderRadius: "999px",
+    background: primary ? "linear-gradient(180deg,#6d6af8,#4f46e5)" : "rgba(255,255,255,0.12)",
+    boxShadow: primary ? "0 6px 16px rgba(79,70,229,0.45)" : "",
+    color: "#ffffff",
+    font: "inherit",
+    fontWeight: "650",
+    cursor: "pointer",
+  });
+  element.type = "button";
+  element.textContent = caption;
+  return element;
+}
+
+function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[Lang], platform: string, inPlatform: string): Banner {
+  const { doc } = options;
+  const root = host.attachShadow({ mode: "closed" });
+  const motion = !prefersReducedMotion(doc);
+  const forced = mediaMatches(doc, "(forced-colors: active)");
+  const box = bannerPanel(doc, text.question(inPlatform));
 
   let decided = false;
   const decide = (decision: BannerDecision) => {
@@ -249,24 +282,14 @@ function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[La
   title.append(label, source);
 
   const button = (caption: string, decision: BannerDecision, primary: boolean) => {
-    const element = styled(doc, "button", {
+    const element = bannerButton(doc, caption, primary);
+    Object.assign(element.style, {
       flex: "none",
       marginLeft: primary ? "auto" : "",
       height: "44px",
       padding: "0 20px",
-      border: "0",
-      borderRadius: "999px",
-      background: primary ? "linear-gradient(180deg,#6d6af8,#4f46e5)" : "rgba(255,255,255,0.12)",
-      boxShadow: primary ? "0 6px 16px rgba(79,70,229,0.45)" : "",
-      color: "#ffffff",
-      font: "inherit",
-      fontSize: "15px",
-      fontWeight: "650",
       whiteSpace: "nowrap",
-      cursor: "pointer",
     });
-    element.type = "button";
-    element.textContent = caption;
     element.addEventListener("click", () => decide(decision));
     return element;
   };
@@ -374,5 +397,90 @@ function build(options: BannerOptions, host: HTMLElement, text: (typeof TEXT)[La
   function close(): void {
     host.remove();
   }
+  return { host, root, close };
+}
+
+export function showRecordingChoiceBanner(options: RecordingChoiceBannerOptions): Banner {
+  const { doc } = options;
+  const text = recordingChoiceText[pickLang(options.language)];
+  const host = bannerHost(doc);
+  const root = host.attachShadow({ mode: "closed" });
+  const box = bannerPanel(doc, text.recorder_choice);
+  const heading = styled(doc, "div", { display: "flex", alignItems: "center", gap: "10px" });
+  const title = styled(doc, "strong", { fontSize: "17px", flex: "1" });
+  title.textContent = text.recorder_choice;
+  const dismiss = bannerButton(doc, "×", false);
+  dismiss.setAttribute("aria-label", text.recorder_dismiss);
+  heading.append(logoMark(doc), title, dismiss);
+  const detail = styled(doc, "p", { margin: "10px 0", color: "rgba(255,255,255,0.85)", overflowWrap: "anywhere" });
+  const buttons = styled(doc, "div", { display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "10px" });
+  const feedback = styled(doc, "div", { marginTop: "8px" });
+  feedback.setAttribute("role", "status");
+  feedback.hidden = true;
+  box.append(heading, detail, buttons, feedback);
+  root.append(box);
+
+  const personal = bannerButton(doc, text.recorder_personal, false);
+  const guest = bannerButton(doc, text.recorder_guest, true);
+  const confirm = bannerButton(doc, text.recorder_confirm, true);
+  const back = bannerButton(doc, text.recorder_back, false);
+  guest.disabled = !options.guestAvailable;
+  let closed = false;
+  let pending = false;
+
+  function close(): void {
+    closed = true;
+    host.remove();
+  }
+
+  function hide(): void {
+    if (closed) return;
+    close();
+    options.onDismiss();
+  }
+
+  function step(personalSelected: boolean): void {
+    const message = personalSelected ? text.recorder_notice : options.guestName ?? "";
+    detail.textContent = message;
+    detail.hidden = !message;
+    feedback.hidden = true;
+    buttons.replaceChildren(...(personalSelected ? [confirm, back] : [personal, guest]));
+  }
+
+  async function choose(choice: "personal" | "guest"): Promise<void> {
+    if (closed || pending) return;
+    pending = true;
+    personal.disabled = guest.disabled = confirm.disabled = back.disabled = true;
+    feedback.textContent = text.recorder_preparing;
+    feedback.hidden = false;
+    const reply = await options.onChoose(choice).catch(() => ({ ok: false, error: "unavailable" }));
+    if (closed) return;
+    if (reply.ok) return hide();
+    const key = `recorder_error_${reply.error}`;
+    feedback.textContent = key in text ? text[key as keyof typeof text] : text.recorder_error_unavailable;
+    pending = false;
+    personal.disabled = confirm.disabled = back.disabled = false;
+    guest.disabled = !options.guestAvailable;
+  }
+
+  dismiss.addEventListener("click", (event) => { if (event.isTrusted) hide(); });
+  personal.addEventListener("click", (event) => {
+    if (!event.isTrusted || pending) return;
+    step(true);
+    confirm.focus();
+  });
+  back.addEventListener("click", (event) => {
+    if (!event.isTrusted || pending) return;
+    step(false);
+    personal.focus();
+  });
+  confirm.addEventListener("click", (event) => { if (event.isTrusted) void choose("personal"); });
+  guest.addEventListener("click", (event) => { if (event.isTrusted) void choose("guest"); });
+  root.addEventListener("keydown", (event) => {
+    if (event.isTrusted && (event as KeyboardEvent).key === "Escape") hide();
+  });
+  step(false);
+  (doc.body ?? doc.documentElement).append(host);
+  try { animateIn(doc, host, box); } catch { /* Optional animation. */ }
   return { host, root, close };
 }

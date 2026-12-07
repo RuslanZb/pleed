@@ -4,7 +4,7 @@ import type { Adapter, AdapterContext } from "../src/page/adapters/types";
 import { Core } from "../src/page/core";
 import type { Chunk, RecordingEnd, Recorders, StartInfo, TrackRecording } from "../src/page/recorder";
 import { Relay, type RelayRuntime } from "../src/content/relay";
-import type { Banner, BannerOptions } from "../src/content/consent";
+import type { Banner, BannerOptions, RecordingChoiceBannerOptions } from "../src/content/consent";
 import type { ConfigReply, MessageSender, ToBackground } from "../src/shared/messages";
 
 export class FakeRTC {
@@ -187,6 +187,7 @@ export function makeRig(
     exclude: options.exclude ?? [],
   };
   const banners: FakeBanner[] = [];
+  const choices: { options: RecordingChoiceBannerOptions; closed: boolean }[] = [];
   const logs: unknown[][] = [];
   const log = (...args: unknown[]) => void logs.push(args);
   const relay = new Relay({
@@ -197,6 +198,11 @@ export function makeRig(
       // like the real banner: it closes itself when the user answers
       const banner: FakeBanner = { options: { ...opts, onDecision: (d) => (void (banner.closed = true), opts.onDecision(d)) }, closed: false };
       banners.push(banner);
+      return { host: {} as HTMLElement, root: {} as ShadowRoot, close: () => void (banner.closed = true) };
+    },
+    showChoice: (options): Banner => {
+      const banner = { options, closed: false };
+      choices.push(banner);
       return { host: {} as HTMLElement, root: {} as ShadowRoot, close: () => void (banner.closed = true) };
     },
   });
@@ -218,5 +224,5 @@ export function makeRig(
     page.ctx().recordTrack(stream, "participant", track(stream), `p-${stream}`);
     await flush();
   };
-  return { win, runtime, relay, core, recorders, page, banners, logs, flush, join, addStream };
+  return { win, runtime, relay, core, recorders, page, banners, choices, logs, flush, join, addStream };
 }

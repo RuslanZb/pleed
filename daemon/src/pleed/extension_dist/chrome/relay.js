@@ -151,6 +151,43 @@
     return tag?.toLowerCase().startsWith("ru") ? "ru" : "en";
   }
 
+  // src/shared/recording-choice-text.ts
+  var en = {
+    recorder_choice: "Choose how to record",
+    recorder_guest: "Invite a bot",
+    recorder_personal: "Record from my tab",
+    recorder_notice: "Tell everyone in the call that pleed will record audio for a transcript. Then confirm to start.",
+    recorder_confirm: "I\u2019ve told the participants. Start recording",
+    recorder_back: "Back",
+    recorder_dismiss: "Dismiss",
+    recorder_preparing: "Connecting to pleed\u2026",
+    recorder_error_launch_failed: "Could not start or connect to pleed. Check the Windows launcher or start pleed manually and try again.",
+    recorder_error_call_changed: "The active call changed. Open the intended call and try again.",
+    recorder_error_busy: "This room already has a recording, or the bot is in another room.",
+    recorder_error_unavailable: "The recording mode is unavailable. Join the call or check the recording settings.",
+    recorder_error_chrome_unavailable: "Could not start the bot in Google Chrome on Windows.",
+    recorder_error_invalid_room: "Open a supported Telemost room link.",
+    recorder_error_excluded: "This meeting is on your exclude list."
+  };
+  var ru = {
+    recorder_choice: "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u043F\u043E\u0441\u043E\u0431 \u0437\u0430\u043F\u0438\u0441\u0438",
+    recorder_guest: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u0431\u043E\u0442\u0430",
+    recorder_personal: "\u0417\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0441 \u043C\u043E\u0435\u0439 \u0432\u043A\u043B\u0430\u0434\u043A\u0438",
+    recorder_notice: "\u041F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0434\u0438\u0442\u0435 \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u043E\u0432, \u0447\u0442\u043E pleed \u0437\u0430\u043F\u0438\u0448\u0435\u0442 \u0437\u0432\u0443\u043A \u0434\u043B\u044F \u0441\u0442\u0435\u043D\u043E\u0433\u0440\u0430\u043C\u043C\u044B. \u0417\u0430\u0442\u0435\u043C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u0435 \u043D\u0430\u0447\u0430\u043B\u043E \u0437\u0430\u043F\u0438\u0441\u0438.",
+    recorder_confirm: "\u0423\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0438 \u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u044B. \u041D\u0430\u0447\u0430\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C",
+    recorder_back: "\u041D\u0430\u0437\u0430\u0434",
+    recorder_dismiss: "\u0417\u0430\u043A\u0440\u044B\u0442\u044C",
+    recorder_preparing: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0430\u0435\u043C\u0441\u044F \u043A pleed\u2026",
+    recorder_error_launch_failed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C pleed \u0438\u043B\u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u043A \u043D\u0435\u043C\u0443. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u0437\u0430\u043F\u0443\u0441\u043A \u0438\u0437 Chrome \u0438\u043B\u0438 \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u0435 pleed \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
+    recorder_error_call_changed: "\u0410\u043A\u0442\u0438\u0432\u043D\u044B\u0439 \u0441\u043E\u0437\u0432\u043E\u043D \u0441\u043C\u0435\u043D\u0438\u043B\u0441\u044F. \u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u043D\u0443\u0436\u043D\u0443\u044E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
+    recorder_error_busy: "\u0412 \u044D\u0442\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435 \u0443\u0436\u0435 \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C \u0438\u043B\u0438 \u0431\u043E\u0442 \u0437\u0430\u043D\u044F\u0442 \u0432 \u0434\u0440\u0443\u0433\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
+    recorder_error_unavailable: "\u0420\u0435\u0436\u0438\u043C \u0437\u0430\u043F\u0438\u0441\u0438 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D. \u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438\u043B\u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u043F\u0438\u0441\u0438.",
+    recorder_error_chrome_unavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C \u0431\u043E\u0442\u0430 \u0432 Google Chrome \u043D\u0430 Windows.",
+    recorder_error_invalid_room: "\u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u0441\u0441\u044B\u043B\u043A\u0443 \u043D\u0430 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043C\u0443\u044E \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
+    recorder_error_excluded: "\u042D\u0442\u0430 \u0432\u0441\u0442\u0440\u0435\u0447\u0430 \u0432 \u0441\u043F\u0438\u0441\u043A\u0435 \u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0439."
+  };
+  var recordingChoiceText = { en, ru };
+
   // src/content/consent.ts
   var ACCENT = "#4f46e5";
   var INDIGO = "#6366f1";
@@ -244,7 +281,16 @@
     const text = TEXT[lang];
     const platform = bannerPlatformName(options.platform, lang);
     const inPlatform = platformAfterPreposition(options.platform, lang);
-    const host = styled(doc, "div", {
+    const host = bannerHost(doc);
+    try {
+      return build(options, host, text, platform, inPlatform);
+    } catch (error) {
+      host.remove();
+      throw error;
+    }
+  }
+  function bannerHost(doc) {
+    return styled(doc, "div", {
       position: "fixed",
       top: "16px",
       left: "50%",
@@ -253,18 +299,8 @@
       maxWidth: "calc(100vw - 32px)",
       zIndex: "2147483647"
     });
-    try {
-      return build(options, host, text, platform, inPlatform);
-    } catch (error) {
-      host.remove();
-      throw error;
-    }
   }
-  function build(options, host, text, platform, inPlatform) {
-    const { doc } = options;
-    const root = host.attachShadow({ mode: "closed" });
-    const motion = !prefersReducedMotion(doc);
-    const forced = mediaMatches(doc, "(forced-colors: active)");
+  function bannerPanel(doc, title) {
     const box = styled(doc, "div", {
       boxSizing: "border-box",
       width: "100%",
@@ -279,7 +315,32 @@
     box.style.setProperty("backdrop-filter", "blur(18px) saturate(1.4)");
     box.style.setProperty("-webkit-backdrop-filter", "blur(18px) saturate(1.4)");
     box.setAttribute("role", "dialog");
-    box.setAttribute("aria-label", text.question(inPlatform));
+    box.setAttribute("aria-label", title);
+    return box;
+  }
+  function bannerButton(doc, caption, primary) {
+    const element = styled(doc, "button", {
+      minHeight: "44px",
+      padding: "8px 16px",
+      border: "0",
+      borderRadius: "999px",
+      background: primary ? "linear-gradient(180deg,#6d6af8,#4f46e5)" : "rgba(255,255,255,0.12)",
+      boxShadow: primary ? "0 6px 16px rgba(79,70,229,0.45)" : "",
+      color: "#ffffff",
+      font: "inherit",
+      fontWeight: "650",
+      cursor: "pointer"
+    });
+    element.type = "button";
+    element.textContent = caption;
+    return element;
+  }
+  function build(options, host, text, platform, inPlatform) {
+    const { doc } = options;
+    const root = host.attachShadow({ mode: "closed" });
+    const motion = !prefersReducedMotion(doc);
+    const forced = mediaMatches(doc, "(forced-colors: active)");
+    const box = bannerPanel(doc, text.question(inPlatform));
     let decided = false;
     const decide = (decision) => {
       if (decided) return;
@@ -313,24 +374,14 @@
     source.append(brand, doc.createTextNode(` \xB7 ${platform}`));
     title.append(label, source);
     const button = (caption, decision, primary) => {
-      const element = styled(doc, "button", {
+      const element = bannerButton(doc, caption, primary);
+      Object.assign(element.style, {
         flex: "none",
         marginLeft: primary ? "auto" : "",
         height: "44px",
         padding: "0 20px",
-        border: "0",
-        borderRadius: "999px",
-        background: primary ? "linear-gradient(180deg,#6d6af8,#4f46e5)" : "rgba(255,255,255,0.12)",
-        boxShadow: primary ? "0 6px 16px rgba(79,70,229,0.45)" : "",
-        color: "#ffffff",
-        font: "inherit",
-        fontSize: "15px",
-        fontWeight: "650",
-        whiteSpace: "nowrap",
-        cursor: "pointer"
+        whiteSpace: "nowrap"
       });
-      element.type = "button";
-      element.textContent = caption;
       element.addEventListener("click", () => decide(decision));
       return element;
     };
@@ -431,6 +482,93 @@
     }
     return { host, root, close };
   }
+  function showRecordingChoiceBanner(options) {
+    const { doc } = options;
+    const text = recordingChoiceText[pickLang(options.language)];
+    const host = bannerHost(doc);
+    const root = host.attachShadow({ mode: "closed" });
+    const box = bannerPanel(doc, text.recorder_choice);
+    const heading = styled(doc, "div", { display: "flex", alignItems: "center", gap: "10px" });
+    const title = styled(doc, "strong", { fontSize: "17px", flex: "1" });
+    title.textContent = text.recorder_choice;
+    const dismiss = bannerButton(doc, "\xD7", false);
+    dismiss.setAttribute("aria-label", text.recorder_dismiss);
+    heading.append(logoMark(doc), title, dismiss);
+    const detail = styled(doc, "p", { margin: "10px 0", color: "rgba(255,255,255,0.85)", overflowWrap: "anywhere" });
+    const buttons = styled(doc, "div", { display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "10px" });
+    const feedback = styled(doc, "div", { marginTop: "8px" });
+    feedback.setAttribute("role", "status");
+    feedback.hidden = true;
+    box.append(heading, detail, buttons, feedback);
+    root.append(box);
+    const personal = bannerButton(doc, text.recorder_personal, false);
+    const guest = bannerButton(doc, text.recorder_guest, true);
+    const confirm = bannerButton(doc, text.recorder_confirm, true);
+    const back = bannerButton(doc, text.recorder_back, false);
+    guest.disabled = !options.guestAvailable;
+    let closed = false;
+    let pending = false;
+    function close() {
+      closed = true;
+      host.remove();
+    }
+    function hide() {
+      if (closed) return;
+      close();
+      options.onDismiss();
+    }
+    function step(personalSelected) {
+      const message = personalSelected ? text.recorder_notice : options.guestName ?? "";
+      detail.textContent = message;
+      detail.hidden = !message;
+      feedback.hidden = true;
+      buttons.replaceChildren(...personalSelected ? [confirm, back] : [personal, guest]);
+    }
+    async function choose(choice) {
+      if (closed || pending) return;
+      pending = true;
+      personal.disabled = guest.disabled = confirm.disabled = back.disabled = true;
+      feedback.textContent = text.recorder_preparing;
+      feedback.hidden = false;
+      const reply = await options.onChoose(choice).catch(() => ({ ok: false, error: "unavailable" }));
+      if (closed) return;
+      if (reply.ok) return hide();
+      const key = `recorder_error_${reply.error}`;
+      feedback.textContent = key in text ? text[key] : text.recorder_error_unavailable;
+      pending = false;
+      personal.disabled = confirm.disabled = back.disabled = false;
+      guest.disabled = !options.guestAvailable;
+    }
+    dismiss.addEventListener("click", (event) => {
+      if (event.isTrusted) hide();
+    });
+    personal.addEventListener("click", (event) => {
+      if (!event.isTrusted || pending) return;
+      step(true);
+      confirm.focus();
+    });
+    back.addEventListener("click", (event) => {
+      if (!event.isTrusted || pending) return;
+      step(false);
+      personal.focus();
+    });
+    confirm.addEventListener("click", (event) => {
+      if (event.isTrusted) void choose("personal");
+    });
+    guest.addEventListener("click", (event) => {
+      if (event.isTrusted) void choose("guest");
+    });
+    root.addEventListener("keydown", (event) => {
+      if (event.isTrusted && event.key === "Escape") hide();
+    });
+    step(false);
+    (doc.body ?? doc.documentElement).append(host);
+    try {
+      animateIn(doc, host, box);
+    } catch {
+    }
+    return { host, root, close };
+  }
 
   // src/shared/recording-choice.ts
   function telemostRoomUrl(url) {
@@ -467,6 +605,7 @@
     win;
     runtime;
     showBanner;
+    showChoice;
     log;
     platform = null;
     session = null;
@@ -492,6 +631,7 @@
       this.win = deps.win;
       this.runtime = deps.runtime;
       this.showBanner = deps.showBanner ?? showConsentBanner;
+      this.showChoice = deps.showChoice ?? showRecordingChoiceBanner;
       this.log = deps.log ?? ((...args) => console.warn("[pleed]", ...args));
     }
     start() {
@@ -511,8 +651,10 @@
           if (status) sendResponse(status);
         } else if (command?.kind === "page_session") sendResponse(this.pageSession());
         else if (command?.kind === "record_personal" && owns) {
-          void this.choosePersonal().then(sendResponse, () => sendResponse({ ok: false, error: "unavailable" }));
+          void this.chooseRecording("personal", this.session).then(sendResponse, () => sendResponse({ ok: false, error: "unavailable" }));
           return true;
+        } else if (command?.kind === "dismiss_recording_choice" && this.session?.chooser && !this.session.managed && command.expectedSession === this.session.id) {
+          this.dismissChoice(this.session);
         } else if (command?.kind === "guest_status" && this.session?.managed) {
           sendResponse({ failure: this.session.unsafe, drained: this.session.phase === "closed" && this.outboxChars === 0 });
         } else if (command?.kind === "guest_start" && this.session) {
@@ -577,17 +719,29 @@
       this.goLive(session);
       return true;
     }
-    async choosePersonal() {
-      const session = this.session;
+    async chooseRecording(choice, session, banner) {
       if (!session || !session.chooser || session.managed || session.phase !== "pending" || session.selecting) {
         return { ok: false, error: "unavailable" };
       }
+      const room = telemostRoomUrl(this.win.location.href);
+      if (!room || !room.replace(/\/$/, "").endsWith(`/${session.code}`) || choice === "guest" && (!banner || !session.guestAvailable)) return { ok: false, error: "unavailable" };
+      const unchanged = () => this.session === session && session.phase === "pending" && telemostRoomUrl(this.win.location.href) === room && (!banner || session.banner === banner);
+      if (!unchanged()) return { ok: false, error: "call_changed" };
       session.selecting = true;
       try {
-        const reply = await this.runtime.sendMessage({ kind: "personal_start", session: session.id, title: session.title });
-        if (this.session !== session || session.phase !== "pending" || !reply?.attempt) {
-          return { ok: false, error: reply?.error ?? "unavailable" };
+        if (banner) {
+          const prepared = await this.runtime.sendMessage({ kind: "prepare_recording_choice" });
+          if (!prepared?.ok) return { ok: false, error: prepared?.error ?? "unavailable" };
+          if (!unchanged()) return { ok: false, error: "call_changed" };
         }
+        if (choice === "guest") {
+          const reply2 = await this.runtime.sendMessage({ kind: "invite_guest" });
+          if (reply2?.ok && unchanged()) this.dismissChoice(session);
+          return reply2 ?? { ok: false, error: "unavailable" };
+        }
+        const reply = await this.runtime.sendMessage({ kind: "personal_start", session: session.id, title: session.title });
+        if (!reply?.attempt) return { ok: false, error: reply?.error ?? "unavailable" };
+        if (!unchanged()) return { ok: false, error: "call_changed" };
         this.startChoice(session, "personal", reply.attempt);
         return { ok: true };
       } finally {
@@ -654,6 +808,7 @@
         titleKnown: event.title.trim() !== "" || !platformHasTitle(event.platform),
         consented: false,
         start: event,
+        offerChoice: previous?.why !== "stopped" || previous.code !== event.meeting_code,
         configKnown: false,
         gateSince: Date.now(),
         banner: null,
@@ -672,6 +827,7 @@
       if (session.chooser) {
         session.phase = "pending";
         if (session.managed) this.toPage({ cmd: "remote_only", session: session.id });
+        else if (session.offerChoice) this.showChooser(session);
         return;
       }
       if (!session.captureAllowed) this.startBuffering(session, session.start);
@@ -684,6 +840,8 @@
       session.mode = entry && MODES.includes(entry.start) ? entry.start : "ask";
       session.exclude = config?.exclude ?? [];
       session.chooser = entry?.choose_recorder === true;
+      session.guestAvailable = entry?.guest_available === true;
+      session.guestName = entry?.guest_name;
       session.managed = config?.recorder;
       session.configKnown = true;
       session.why = !config?.paired ? "unpaired" : !entry?.enabled ? "disabled" : this.excludedNow(session) ? "excluded" : void 0;
@@ -691,6 +849,27 @@
         session.why = "disabled";
       }
       return session.why === void 0;
+    }
+    showChooser(session) {
+      try {
+        const banner = this.showChoice({
+          doc: this.win.document,
+          language: this.win.navigator.language,
+          guestAvailable: session.guestAvailable === true,
+          guestName: session.guestName,
+          onChoose: (choice) => this.chooseRecording(choice, session, banner),
+          onDismiss: () => {
+            if (session.banner === banner) this.dismissChoice(session);
+          }
+        });
+        session.banner = banner;
+      } catch (error) {
+        this.log("recording choice banner failed", error);
+      }
+    }
+    dismissChoice(session) {
+      session.banner?.close();
+      session.banner = null;
     }
     /** The page may record; audio and events wait in the buffer for at most 10 minutes, counted from
      *  the call's start. `ext_version` is stamped here: the page has no extension API. */

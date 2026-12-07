@@ -27,13 +27,14 @@ import {
   type PageSessionReply,
   type PageState,
   type PageStatus,
+  type RecordingChoiceReply,
   type TabState,
   type ToBackground,
   type ToPage,
 } from "../shared/messages";
 import { platformHasTitle, type Activity, type Consent, type Directory, type EndReason, type ProtocolEvent, type SessionStart, type StartMode } from "../shared/protocol";
 import { splitBySize } from "../shared/batches";
-import { showConsentBanner, type Banner, type BannerOptions } from "./consent";
+import { showConsentBanner, showRecordingChoiceBanner, type Banner, type BannerOptions, type RecordingChoiceBannerOptions } from "./consent";
 import { telemostRoomUrl, type ManagedRecorder } from "../shared/recording-choice";
 
 /** How long audio and events may wait for a decision. */
@@ -94,6 +95,7 @@ export interface RelayDeps {
   win: RelayWindow;
   runtime: RelayRuntime;
   showBanner?: (options: BannerOptions) => Banner;
+  showChoice?: (options: RecordingChoiceBannerOptions) => Banner;
   log?: (...args: unknown[]) => void;
 }
 
@@ -131,6 +133,9 @@ interface Session {
   consented: boolean;
   start: SessionStart;
   chooser?: boolean;
+  offerChoice: boolean;
+  guestAvailable?: boolean;
+  guestName?: string;
   managed?: ManagedRecorder;
   selfName?: string;
   unsafe?: boolean;
@@ -174,6 +179,7 @@ export class Relay {
   private readonly win: RelayWindow;
   private readonly runtime: RelayRuntime;
   private readonly showBanner: (options: BannerOptions) => Banner;
+  private readonly showChoice: (options: RecordingChoiceBannerOptions) => Banner;
   private readonly log: (...args: unknown[]) => void;
   private platform: string | null = null;
   private session: Session | null = null;
@@ -200,6 +206,7 @@ export class Relay {
     this.win = deps.win;
     this.runtime = deps.runtime;
     this.showBanner = deps.showBanner ?? showConsentBanner;
+    this.showChoice = deps.showChoice ?? showRecordingChoiceBanner;
     this.log = deps.log ?? ((...args) => console.warn("[pleed]", ...args));
   }
 
@@ -223,8 +230,11 @@ export class Relay {
         if (status) sendResponse(status);
       } else if (command?.kind === "page_session") sendResponse(this.pageSession());
       else if (command?.kind === "record_personal" && owns) {
-        void this.choosePersonal().then(sendResponse, () => sendResponse({ ok: false, error: "unavailable" }));
+        void this.chooseRecording("personal", this.session).then(sendResponse, () => sendResponse({ ok: false, error: "unavailable" }));
         return true;
+      } else if (command?.kind === "dismiss_recording_choice" && this.session?.chooser &&
+        !this.session.managed && command.expectedSession === this.session.id) {
+        this.dismissChoice(this.session);
       } else if (command?.kind === "guest_status" && this.session?.managed) {
         sendResponse({ failure: this.session.unsafe, drained: this.session.phase === "closed" && this.outboxChars === 0 });
       } else if (command?.kind === "guest_start" && this.session) {
@@ -296,19 +306,37 @@ export class Relay {
     return true;
   }
 
-  private async choosePersonal(): Promise<{ ok: boolean; error?: string }> {
-    const session = this.session;
+  private async chooseRecording(
+    choice: "personal" | "guest",
+    session: Session | null,
+    banner?: Banner,
+  ): Promise<RecordingChoiceReply> {
     if (!session || !session.chooser || session.managed || session.phase !== "pending" || session.selecting) {
       return { ok: false, error: "unavailable" };
     }
+    const room = telemostRoomUrl(this.win.location.href);
+    if (!room || !room.replace(/\/$/, "").endsWith(`/${session.code}`) ||
+      (choice === "guest" && (!banner || !session.guestAvailable))) return { ok: false, error: "unavailable" };
+    const unchanged = () => this.session === session && session.phase === "pending" &&
+      telemostRoomUrl(this.win.location.href) === room && (!banner || session.banner === banner);
+    if (!unchanged()) return { ok: false, error: "call_changed" };
     session.selecting = true;
     try {
+      if (banner) {
+        const prepared = await this.runtime.sendMessage({ kind: "prepare_recording_choice" }) as RecordingChoiceReply | null;
+        if (!prepared?.ok) return { ok: false, error: prepared?.error ?? "unavailable" };
+        if (!unchanged()) return { ok: false, error: "call_changed" };
+      }
+      if (choice === "guest") {
+        const reply = await this.runtime.sendMessage({ kind: "invite_guest" }) as RecordingChoiceReply | null;
+        if (reply?.ok && unchanged()) this.dismissChoice(session);
+        return reply ?? { ok: false, error: "unavailable" };
+      }
       const reply = await this.runtime.sendMessage({ kind: "personal_start", session: session.id, title: session.title }) as {
         attempt?: string; error?: string;
       } | null;
-      if (this.session !== session || session.phase !== "pending" || !reply?.attempt) {
-        return { ok: false, error: reply?.error ?? "unavailable" };
-      }
+      if (!reply?.attempt) return { ok: false, error: reply?.error ?? "unavailable" };
+      if (!unchanged()) return { ok: false, error: "call_changed" };
       this.startChoice(session, "personal", reply.attempt);
       return { ok: true };
     } finally {
@@ -383,6 +411,7 @@ export class Relay {
       titleKnown: event.title.trim() !== "" || !platformHasTitle(event.platform),
       consented: false,
       start: event,
+      offerChoice: previous?.why !== "stopped" || previous.code !== event.meeting_code,
       configKnown: false,
       gateSince: Date.now(),
       banner: null,
@@ -404,6 +433,7 @@ export class Relay {
     if (session.chooser) {
       session.phase = "pending";
       if (session.managed) this.toPage({ cmd: "remote_only", session: session.id });
+      else if (session.offerChoice) this.showChooser(session);
       return;
     }
     if (!session.captureAllowed) this.startBuffering(session, session.start);
@@ -417,6 +447,8 @@ export class Relay {
     session.mode = entry && MODES.includes(entry.start) ? (entry.start as StartMode) : "ask";
     session.exclude = config?.exclude ?? [];
     session.chooser = entry?.choose_recorder === true;
+    session.guestAvailable = entry?.guest_available === true;
+    session.guestName = entry?.guest_name;
     session.managed = config?.recorder;
     session.configKnown = true;
     session.why = !config?.paired ? "unpaired" : !entry?.enabled ? "disabled" : this.excludedNow(session) ? "excluded" : undefined;
@@ -424,6 +456,27 @@ export class Relay {
       session.why = "disabled";
     }
     return session.why === undefined;
+  }
+
+  private showChooser(session: Session): void {
+    try {
+      const banner = this.showChoice({
+        doc: this.win.document,
+        language: this.win.navigator.language,
+        guestAvailable: session.guestAvailable === true,
+        guestName: session.guestName,
+        onChoose: (choice) => this.chooseRecording(choice, session, banner),
+        onDismiss: () => { if (session.banner === banner) this.dismissChoice(session); },
+      });
+      session.banner = banner;
+    } catch (error) {
+      this.log("recording choice banner failed", error);
+    }
+  }
+
+  private dismissChoice(session: Session): void {
+    session.banner?.close();
+    session.banner = null;
   }
 
   /** The page may record; audio and events wait in the buffer for at most 10 minutes, counted from

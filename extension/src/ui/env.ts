@@ -5,7 +5,7 @@
 
 import { DaemonClient, type FetchLike } from "../background/api";
 import { chromeLocalStore, loadAuth, type KeyValueStore } from "../background/settings";
-import { browserOf } from "../shared/browser";
+import { nativeLauncher } from "../background/native-launch";
 import type { ToBackground, ToPage } from "../shared/messages";
 import { uiLang, type Lang } from "../popup/i18n";
 
@@ -34,8 +34,7 @@ export interface UiEnv {
 }
 
 export function chromeEnv(): UiEnv {
-  const nativeLaunch = chrome.runtime.getManifest().permissions?.includes("nativeMessaging") &&
-    browserOf(navigator.userAgent).startsWith("chrome/");
+  const startLocalDaemon = nativeLauncher();
   return {
     lang: uiLang(),
     extensionVersion: chrome.runtime.getManifest().version,
@@ -50,12 +49,7 @@ export function chromeEnv(): UiEnv {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       return tab?.url;
     },
-    ...(nativeLaunch ? {
-      async startLocalDaemon() {
-        const answer: unknown = await chrome.runtime.sendNativeMessage("org.pleed.launch", { action: "start" });
-        return typeof answer === "object" && answer !== null && "ok" in answer && answer.ok === true;
-      },
-    } : {}),
+    ...(startLocalDaemon ? { startLocalDaemon } : {}),
     requestPermissions: (origins) => chrome.permissions.request({ origins }),
     async sendToTab<T>(tabId: number, message: ToPage) {
       try {

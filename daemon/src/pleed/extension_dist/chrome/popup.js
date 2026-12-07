@@ -15,7 +15,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "chrome-c88119f8421b" : DEV_BUILD;
+  var BUILD_ID = true ? "chrome-a613705f693d" : DEV_BUILD;
   var BUILD_RE = /^(chrome|firefox)-[0-9a-f]{12}$/;
   function buildTarget(build) {
     return BUILD_RE.exec(build)?.[1] ?? null;
@@ -271,31 +271,68 @@
     return body;
   }
 
+  // src/background/native-launch.ts
+  function nativeLauncher() {
+    if (!chrome.runtime.getManifest().permissions?.includes("nativeMessaging") || !browserOf(navigator.userAgent).startsWith("chrome/")) return void 0;
+    return async () => {
+      if ((await chrome.runtime.getPlatformInfo()).os !== "win") return false;
+      const answer = await chrome.runtime.sendNativeMessage("org.pleed.launch", { action: "start" });
+      return typeof answer === "object" && answer !== null && "ok" in answer && answer.ok === true;
+    };
+  }
+
   // src/shared/lang.ts
   function pickLang(tag) {
     return tag?.toLowerCase().startsWith("ru") ? "ru" : "en";
   }
 
-  // src/popup/i18n.ts
+  // src/shared/recording-choice-text.ts
   var en = {
     recorder_choice: "Choose how to record",
-    recorder_guest: "Invite a visible recorder",
+    recorder_guest: "Invite a bot",
     recorder_personal: "Record from my tab",
     recorder_notice: "Tell everyone in the call that pleed will record audio for a transcript. Then confirm to start.",
-    recorder_invite: "Invite recorder",
-    recorder_launching: "Starting the local pleed daemon\u2026",
+    recorder_confirm: "I\u2019ve told the participants. Start recording",
+    recorder_back: "Back",
+    recorder_dismiss: "Dismiss",
+    recorder_preparing: "Connecting to pleed\u2026",
     recorder_error_launch_failed: "Could not start or connect to pleed. Check the Windows launcher or start pleed manually and try again.",
     recorder_error_call_changed: "The active call changed. Open the intended call and try again.",
-    recorder_confirm: "I\u2019ve told the participants. Start recording",
-    recorder_joining: "Opening the recorder",
-    recorder_waiting: "Waiting for admission",
-    recorder_recording: "Recorder is recording",
-    recorder_saving: "Saving the recording",
-    recorder_stopped: "Recorder stopped",
-    recorder_failed: "Recorder stopped with an error",
-    recorder_error_busy: "This room already has a recording, or the recorder is in another room.",
+    recorder_error_busy: "This room already has a recording, or the bot is in another room.",
     recorder_error_unavailable: "The recording mode is unavailable. Join the call or check the recording settings.",
-    recorder_error_chrome_unavailable: "Could not start the bundled recorder in Google Chrome on Windows.",
+    recorder_error_chrome_unavailable: "Could not start the bot in Google Chrome on Windows.",
+    recorder_error_invalid_room: "Open a supported Telemost room link.",
+    recorder_error_excluded: "This meeting is on your exclude list."
+  };
+  var ru = {
+    recorder_choice: "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u043F\u043E\u0441\u043E\u0431 \u0437\u0430\u043F\u0438\u0441\u0438",
+    recorder_guest: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u0431\u043E\u0442\u0430",
+    recorder_personal: "\u0417\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0441 \u043C\u043E\u0435\u0439 \u0432\u043A\u043B\u0430\u0434\u043A\u0438",
+    recorder_notice: "\u041F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0434\u0438\u0442\u0435 \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u043E\u0432, \u0447\u0442\u043E pleed \u0437\u0430\u043F\u0438\u0448\u0435\u0442 \u0437\u0432\u0443\u043A \u0434\u043B\u044F \u0441\u0442\u0435\u043D\u043E\u0433\u0440\u0430\u043C\u043C\u044B. \u0417\u0430\u0442\u0435\u043C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u0435 \u043D\u0430\u0447\u0430\u043B\u043E \u0437\u0430\u043F\u0438\u0441\u0438.",
+    recorder_confirm: "\u0423\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0438 \u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u044B. \u041D\u0430\u0447\u0430\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C",
+    recorder_back: "\u041D\u0430\u0437\u0430\u0434",
+    recorder_dismiss: "\u0417\u0430\u043A\u0440\u044B\u0442\u044C",
+    recorder_preparing: "\u041F\u043E\u0434\u043A\u043B\u044E\u0447\u0430\u0435\u043C\u0441\u044F \u043A pleed\u2026",
+    recorder_error_launch_failed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C pleed \u0438\u043B\u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u043A \u043D\u0435\u043C\u0443. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u0437\u0430\u043F\u0443\u0441\u043A \u0438\u0437 Chrome \u0438\u043B\u0438 \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u0435 pleed \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
+    recorder_error_call_changed: "\u0410\u043A\u0442\u0438\u0432\u043D\u044B\u0439 \u0441\u043E\u0437\u0432\u043E\u043D \u0441\u043C\u0435\u043D\u0438\u043B\u0441\u044F. \u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u043D\u0443\u0436\u043D\u0443\u044E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
+    recorder_error_busy: "\u0412 \u044D\u0442\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435 \u0443\u0436\u0435 \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C \u0438\u043B\u0438 \u0431\u043E\u0442 \u0437\u0430\u043D\u044F\u0442 \u0432 \u0434\u0440\u0443\u0433\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
+    recorder_error_unavailable: "\u0420\u0435\u0436\u0438\u043C \u0437\u0430\u043F\u0438\u0441\u0438 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D. \u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438\u043B\u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u043F\u0438\u0441\u0438.",
+    recorder_error_chrome_unavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C \u0431\u043E\u0442\u0430 \u0432 Google Chrome \u043D\u0430 Windows.",
+    recorder_error_invalid_room: "\u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u0441\u0441\u044B\u043B\u043A\u0443 \u043D\u0430 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043C\u0443\u044E \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
+    recorder_error_excluded: "\u042D\u0442\u0430 \u0432\u0441\u0442\u0440\u0435\u0447\u0430 \u0432 \u0441\u043F\u0438\u0441\u043A\u0435 \u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0439."
+  };
+  var recordingChoiceText = { en, ru };
+
+  // src/popup/i18n.ts
+  var en2 = {
+    ...recordingChoiceText.en,
+    recorder_launching: "Starting the local pleed daemon\u2026",
+    recorder_joining: "Inviting the bot",
+    recorder_waiting: "Waiting for admission",
+    recorder_recording: "The bot is recording",
+    recorder_saving: "Saving the recording",
+    recorder_stopped: "Bot stopped",
+    recorder_failed: "Bot stopped with an error",
     recorder_error_device_restriction: "Could not verify that all recording participant devices were off.",
     recorder_error_identity_unverified: "Could not verify the guest form, room or recorder\u2019s display name.",
     recorder_error_admission_denied: "The recorder was denied admission.",
@@ -304,8 +341,6 @@
     recorder_error_left_room: "The recorder lost its connection to the room.",
     recorder_error_interrupted: "The daemon restarted. Review any saved portion in recent calls.",
     recorder_error_incomplete: "Some of the recording could not be saved. Check recent calls.",
-    recorder_error_excluded: "This meeting is on your exclude list.",
-    recorder_error_invalid_room: "Open a supported Telemost room link.",
     state_ok: "Daemon connected (v{version})",
     state_unpaired: "Not paired: enter the code from \xABpleed pair\xBB",
     state_unreachable: "Daemon not reachable: is it running? Recording is kept in the extension until it is back",
@@ -392,35 +427,23 @@
     copy: "Copy",
     copied: "Copied"
   };
-  var ru = {
-    recorder_choice: "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u043F\u043E\u0441\u043E\u0431 \u0437\u0430\u043F\u0438\u0441\u0438",
-    recorder_guest: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u0432\u0438\u0434\u0438\u043C\u043E\u0433\u043E \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430",
-    recorder_personal: "\u0417\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0438\u0437 \u043C\u043E\u0435\u0439 \u0432\u043A\u043B\u0430\u0434\u043A\u0438",
-    recorder_notice: "\u041F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0434\u0438\u0442\u0435 \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u043E\u0432, \u0447\u0442\u043E pleed \u0437\u0430\u043F\u0438\u0448\u0435\u0442 \u0437\u0432\u0443\u043A \u0434\u043B\u044F \u0441\u0442\u0435\u043D\u043E\u0433\u0440\u0430\u043C\u043C\u044B. \u0417\u0430\u0442\u0435\u043C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u0435 \u043D\u0430\u0447\u0430\u043B\u043E \u0437\u0430\u043F\u0438\u0441\u0438.",
-    recorder_invite: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430",
+  var ru2 = {
+    ...recordingChoiceText.ru,
     recorder_launching: "\u0417\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u043B\u043E\u043A\u0430\u043B\u044C\u043D\u0430\u044F \u0441\u043B\u0443\u0436\u0431\u0430 pleed\u2026",
-    recorder_error_launch_failed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C pleed \u0438\u043B\u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u043A \u043D\u0435\u043C\u0443. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u0437\u0430\u043F\u0443\u0441\u043A \u0438\u0437 Chrome \u0438\u043B\u0438 \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u0435 pleed \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
-    recorder_error_call_changed: "\u0410\u043A\u0442\u0438\u0432\u043D\u044B\u0439 \u0441\u043E\u0437\u0432\u043E\u043D \u0441\u043C\u0435\u043D\u0438\u043B\u0441\u044F. \u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u043D\u0443\u0436\u043D\u0443\u044E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
-    recorder_confirm: "\u0423\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0438 \u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u044B. \u041D\u0430\u0447\u0430\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C",
-    recorder_joining: "\u0417\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442",
+    recorder_joining: "\u041F\u0440\u0438\u0433\u043B\u0430\u0448\u0430\u0435\u043C \u0431\u043E\u0442\u0430",
     recorder_waiting: "\u041E\u0436\u0438\u0434\u0430\u0435\u0442 \u0434\u043E\u043F\u0443\u0441\u043A\u0430",
-    recorder_recording: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0435\u0442",
+    recorder_recording: "\u0411\u043E\u0442 \u0437\u0430\u043F\u0438\u0441\u044B\u0432\u0430\u0435\u0442",
     recorder_saving: "\u0417\u0430\u043F\u0438\u0441\u044C \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F",
-    recorder_stopped: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D",
-    recorder_failed: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D \u0438\u0437-\u0437\u0430 \u043E\u0448\u0438\u0431\u043A\u0438",
-    recorder_error_busy: "\u0412 \u044D\u0442\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435 \u0443\u0436\u0435 \u0438\u0434\u0451\u0442 \u0437\u0430\u043F\u0438\u0441\u044C \u0438\u043B\u0438 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u0437\u0430\u043D\u044F\u0442 \u0432 \u0434\u0440\u0443\u0433\u043E\u0439 \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
-    recorder_error_unavailable: "\u0420\u0435\u0436\u0438\u043C \u0437\u0430\u043F\u0438\u0441\u0438 \u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D. \u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438\u043B\u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u0437\u0430\u043F\u0438\u0441\u0438.",
-    recorder_error_chrome_unavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C \u0432\u0441\u0442\u0440\u043E\u0435\u043D\u043D\u043E\u0433\u043E \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u0432 Google Chrome \u043D\u0430 Windows.",
-    recorder_error_device_restriction: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044C, \u0447\u0442\u043E \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D, \u043A\u0430\u043C\u0435\u0440\u0430 \u0438 \u0432\u044B\u0432\u043E\u0434 \u0437\u0432\u0443\u043A\u0430 \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u043E\u0442\u043A\u043B\u044E\u0447\u0435\u043D\u044B.",
-    recorder_error_identity_unverified: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u0433\u043E\u0441\u0442\u0435\u0432\u0443\u044E \u0444\u043E\u0440\u043C\u0443, \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0438\u043B\u0438 \u0438\u043C\u044F \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430.",
-    recorder_error_admission_denied: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430 \u043D\u0435 \u0434\u043E\u043F\u0443\u0441\u0442\u0438\u043B\u0438 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443.",
+    recorder_stopped: "\u0411\u043E\u0442 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D",
+    recorder_failed: "\u0411\u043E\u0442 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D \u0438\u0437-\u0437\u0430 \u043E\u0448\u0438\u0431\u043A\u0438",
+    recorder_error_device_restriction: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044C, \u0447\u0442\u043E \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D, \u043A\u0430\u043C\u0435\u0440\u0430 \u0438 \u0432\u044B\u0432\u043E\u0434 \u0437\u0432\u0443\u043A\u0430 \u0431\u043E\u0442\u0430 \u043E\u0442\u043A\u043B\u044E\u0447\u0435\u043D\u044B.",
+    recorder_error_identity_unverified: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0432\u0435\u0440\u0438\u0442\u044C \u0433\u043E\u0441\u0442\u0435\u0432\u0443\u044E \u0444\u043E\u0440\u043C\u0443, \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0438\u043B\u0438 \u0438\u043C\u044F \u0431\u043E\u0442\u0430.",
+    recorder_error_admission_denied: "\u0411\u043E\u0442\u0430 \u043D\u0435 \u0434\u043E\u043F\u0443\u0441\u0442\u0438\u043B\u0438 \u0432\u043E \u0432\u0441\u0442\u0440\u0435\u0447\u0443.",
     recorder_error_admission_timeout: "\u0412\u0440\u0435\u043C\u044F \u043E\u0436\u0438\u0434\u0430\u043D\u0438\u044F \u0434\u043E\u043F\u0443\u0441\u043A\u0430 \u0438\u0441\u0442\u0435\u043A\u043B\u043E.",
-    recorder_error_room_unavailable: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043D\u0435 \u0441\u043C\u043E\u0433 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u043A \u0433\u043E\u0441\u0442\u0435\u0432\u043E\u0439 \u0432\u0441\u0442\u0440\u0435\u0447\u0435 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
-    recorder_error_left_room: "\u041F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442 \u043F\u043E\u0442\u0435\u0440\u044F\u043B \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043A \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
+    recorder_error_room_unavailable: "\u0411\u043E\u0442 \u043D\u0435 \u0441\u043C\u043E\u0433 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u043A \u0433\u043E\u0441\u0442\u0435\u0432\u043E\u0439 \u0432\u0441\u0442\u0440\u0435\u0447\u0435 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
+    recorder_error_left_room: "\u0411\u043E\u0442 \u043F\u043E\u0442\u0435\u0440\u044F\u043B \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043A \u043A\u043E\u043C\u043D\u0430\u0442\u0435.",
     recorder_error_interrupted: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043F\u0435\u0440\u0435\u0437\u0430\u043F\u0443\u0441\u0442\u0438\u043B\u0430\u0441\u044C. \u0421\u043E\u0445\u0440\u0430\u043D\u0451\u043D\u043D\u0430\u044F \u0447\u0430\u0441\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u0438 \u0434\u043E\u0441\u0442\u0443\u043F\u043D\u0430 \u0432 \u043D\u0435\u0434\u0430\u0432\u043D\u0438\u0445 \u0432\u0441\u0442\u0440\u0435\u0447\u0430\u0445.",
     recorder_error_incomplete: "\u0427\u0430\u0441\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u0438 \u043C\u043E\u0433\u043B\u0430 \u043D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C\u0441\u044F. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0435\u0434\u0430\u0432\u043D\u0438\u0435 \u0432\u0441\u0442\u0440\u0435\u0447\u0438.",
-    recorder_error_excluded: "\u042D\u0442\u0430 \u0432\u0441\u0442\u0440\u0435\u0447\u0430 \u0432 \u0441\u043F\u0438\u0441\u043A\u0435 \u0438\u0441\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0439.",
-    recorder_error_invalid_room: "\u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u0441\u0441\u044B\u043B\u043A\u0443 \u043D\u0430 \u043F\u043E\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u043C\u0443\u044E \u043A\u043E\u043C\u043D\u0430\u0442\u0443 \u0422\u0435\u043B\u0435\u043C\u043E\u0441\u0442\u0430.",
     state_ok: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0430 (v{version})",
     state_unpaired: "\u0411\u0440\u0430\u0443\u0437\u0435\u0440 \u043D\u0435 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0451\u043D: \u0432\u0432\u0435\u0434\u0438\u0442\u0435 \u043A\u043E\u0434 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u044F \u0438\u0437 \xABpleed pair\xBB",
     state_unreachable: "\u0424\u043E\u043D\u043E\u0432\u0430\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 pleed \u043D\u0435 \u043E\u0442\u0432\u0435\u0447\u0430\u0435\u0442: \u043E\u043D\u0430 \u0437\u0430\u043F\u0443\u0449\u0435\u043D\u0430? \u0417\u0430\u043F\u0438\u0441\u044C \u0445\u0440\u0430\u043D\u0438\u0442\u0441\u044F \u0432 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043D\u0438\u0438, \u043F\u043E\u043A\u0430 \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0430 \u043D\u0435 \u0432\u0435\u0440\u043D\u0451\u0442\u0441\u044F",
@@ -507,7 +530,7 @@
     copy: "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u0442\u044C",
     copied: "\u0421\u043A\u043E\u043F\u0438\u0440\u043E\u0432\u0430\u043D\u043E"
   };
-  var strings = { en, ru };
+  var strings = { en: en2, ru: ru2 };
   function uiLang() {
     return pickLang(typeof chrome !== "undefined" ? chrome.i18n?.getUILanguage?.() : void 0);
   }
@@ -551,7 +574,7 @@
 
   // src/ui/env.ts
   function chromeEnv() {
-    const nativeLaunch = chrome.runtime.getManifest().permissions?.includes("nativeMessaging") && browserOf(navigator.userAgent).startsWith("chrome/");
+    const startLocalDaemon = nativeLauncher();
     return {
       lang: uiLang(),
       extensionVersion: chrome.runtime.getManifest().version,
@@ -566,12 +589,7 @@
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         return tab?.url;
       },
-      ...nativeLaunch ? {
-        async startLocalDaemon() {
-          const answer = await chrome.runtime.sendNativeMessage("org.pleed.launch", { action: "start" });
-          return typeof answer === "object" && answer !== null && "ok" in answer && answer.ok === true;
-        }
-      } : {},
+      ...startLocalDaemon ? { startLocalDaemon } : {},
       requestPermissions: (origins) => chrome.permissions.request({ origins }),
       async sendToTab(tabId, message) {
         try {
@@ -989,8 +1007,7 @@
     let shownKey = "";
     let inFlight = null;
     let api = null;
-    let selected;
-    let selectedRoom = null;
+    let personalChoice = null;
     let starting = false;
     let startError = null;
     let destroyed = false;
@@ -1065,7 +1082,7 @@
       const entry = v.platforms?.telemost;
       return !!(v.room && entry?.choose_recorder && entry.enabled && v.page?.state !== "disabled" && v.page?.state !== "excluded");
     }
-    async function startOffline(v, action) {
+    async function startOffline(v, action, expectedSession) {
       if (starting || !v.canLaunch || v.tabId === void 0 || !v.tabUrl) return;
       const tabId = v.tabId;
       const unchanged = async () => {
@@ -1079,8 +1096,10 @@
       try {
         const prepare = async () => {
           await unchanged();
-          const session = action === "guest" ? null : (await env2.sendToTab(tabId, { kind: "page_session" }))?.session;
-          if (action !== "guest" && !session) throw new Error("call_changed");
+          const session = (await env2.sendToTab(tabId, { kind: "page_session" }))?.session;
+          if (action !== "guest" && (!session || expectedSession !== void 0 && expectedSession !== session)) {
+            throw new Error("call_changed");
+          }
           const client = await daemonClient(env2);
           if (!client.paired || destroyed || !await env2.startLocalDaemon?.()) throw new Error("launch_failed");
           const health = await client.api.health();
@@ -1108,12 +1127,14 @@
         if (destroyed) return;
         if (action === "guest") {
           await prepared.api.guestCommand(v.room, true);
+          await dismissPageChoice(tabId, prepared.session);
         } else {
           const reply = await env2.sendToTab(
             tabId,
             { kind: action, expectedSession: prepared.session }
           );
           if (!reply?.ok) throw new Error(reply?.error ?? "call_changed");
+          if (action === "record_personal") personalChoice = null;
         }
       } catch (error) {
         const reason = reasonOf(error);
@@ -1126,6 +1147,9 @@
         starting = false;
         if (view && !destroyed) render(view);
       }
+    }
+    async function dismissPageChoice(tabId, session) {
+      if (session) await env2.sendToTab(tabId, { kind: "dismiss_recording_choice", expectedSession: session });
     }
     async function refresh() {
       if (inFlight) return inFlight;
@@ -1234,71 +1258,83 @@
     }
     function choiceHero(v, room) {
       const entry = v.platforms?.telemost;
-      if (selectedRoom !== room) {
-        selectedRoom = room;
-        selected = void 0;
-      }
       const guest = v.guest;
       const active = guest && guest.state !== "stopped" && guest.state !== "failed";
+      const confirming = personalChoice && personalChoice.tabId === v.tabId && personalChoice.url === v.tabUrl && v.page?.state === "choose" ? personalChoice : null;
       const error = h("div", { class: "field-error", hidden: true, attrs: { role: "alert" } });
-      const selector = h(
-        "select",
-        { attrs: { "aria-label": tr("recorder_choice") } },
-        h("option", { value: "guest", disabled: !entry?.guest_available }, tr("recorder_guest")),
-        h("option", { value: "personal" }, tr("recorder_personal"))
-      );
-      selector.value = selected ?? (entry?.guest_available ? "guest" : "personal");
-      selector.disabled = starting;
-      const button = h("button", { type: "button", class: `btn btn-xl ${active ? "btn-stop" : "btn-record"}` });
-      const hint = h("p", { class: "empty-line" });
-      function update() {
-        const personal = selector.value === "personal";
-        hint.textContent = personal ? tr("recorder_notice") : entry?.guest_name ?? "";
-        button.textContent = personal ? tr("recorder_confirm") : tr("recorder_invite");
-        button.disabled = starting || (personal ? v.page?.state !== "choose" : !entry?.guest_available);
-      }
-      selector.addEventListener("change", () => {
-        selected = selector.value === "guest" ? "guest" : "personal";
+      const buttons = [];
+      async function run(action2) {
+        const previous = buttons.map((button) => button.disabled);
+        buttons.forEach((button) => {
+          button.disabled = true;
+        });
         error.hidden = true;
-        update();
-      });
-      update();
-      if (active) {
-        button.textContent = tr("stop_button");
-        button.disabled = guest.state === "saving";
-      }
-      button.addEventListener("click", () => {
-        button.disabled = true;
-        error.hidden = true;
-        if (v.canLaunch) {
-          void startOffline(v, selector.value === "guest" ? "guest" : "record_personal");
-          return;
-        }
-        void (async () => {
-          if (active || selector.value === "guest") {
-            await api?.guestCommand(room, !active);
-          } else {
-            const tab = await env2.activeTabId();
-            const reply = tab === void 0 ? void 0 : await env2.sendToTab(tab, { kind: "record_personal" });
-            if (!reply?.ok) throw new Error(reply?.error ?? "unavailable");
-          }
+        try {
+          await action2();
           setTimeout(() => void refresh(), AFTER_COMMAND_MS);
-        })().catch((failure) => {
+        } catch (failure) {
           error.textContent = recorderErrorText(lang, reasonOf(failure));
           error.hidden = false;
-          if (active) button.disabled = false;
-          else update();
+          buttons.forEach((button, index) => {
+            button.disabled = previous[index];
+          });
+        }
+      }
+      function action(label, style, disabled, click) {
+        const button = h("button", { type: "button", class: `btn btn-xl ${style}`, disabled: starting || disabled }, tr(label));
+        button.addEventListener("click", () => void run(click));
+        buttons.push(button);
+      }
+      async function currentTab() {
+        const [tabId, url] = await Promise.all([env2.activeTabId(), env2.activeTabUrl()]);
+        if (destroyed || tabId === void 0 || tabId !== v.tabId || url !== v.tabUrl) throw new Error("call_changed");
+        return tabId;
+      }
+      if (active) {
+        action("stop_button", "btn-stop", guest.state === "saving", async () => {
+          await api?.guestCommand(room, false);
         });
-      });
+      } else if (confirming) {
+        action("recorder_confirm", "btn-record", false, async () => {
+          if (v.canLaunch) return startOffline(v, "record_personal", confirming.session);
+          const tabId = await currentTab();
+          const reply = await env2.sendToTab(
+            tabId,
+            { kind: "record_personal", expectedSession: confirming.session }
+          );
+          if (!reply?.ok) throw new Error(reply?.error ?? "call_changed");
+          personalChoice = null;
+        });
+        action("recorder_back", "btn-ghost", false, async () => {
+          personalChoice = null;
+          if (view) render(view);
+        });
+      } else {
+        action("recorder_personal", "btn-stop", v.page?.state !== "choose", async () => {
+          const tabId = await currentTab();
+          const session = (await env2.sendToTab(tabId, { kind: "page_session" }))?.session;
+          if (!session) throw new Error("call_changed");
+          personalChoice = { tabId, url: v.tabUrl, session };
+          if (view) render(view);
+        });
+        action("recorder_guest", "btn-record", !entry?.guest_available, async () => {
+          if (v.canLaunch) return startOffline(v, "guest");
+          const tabId = await currentTab();
+          const session = (await env2.sendToTab(tabId, { kind: "page_session" }))?.session;
+          await currentTab();
+          await api?.guestCommand(room, true);
+          await dismissPageChoice(tabId, session);
+        });
+      }
       const state = guest ? tr(`recorder_${guest.state}`) : tr("recorder_choice");
+      const hint = confirming ? tr("recorder_notice") : entry?.guest_name;
       return heroShell(
         "ready",
         icon2("check"),
         [state],
         active ? guest.name : guest?.error ? recorderErrorText(lang, guest.error) : null,
-        active ? null : selector,
-        active ? null : hint,
-        button,
+        !active && hint ? h("p", { class: "empty-line" }, hint) : null,
+        h("div", { class: "choice-actions" }, ...buttons),
         error
       );
     }
@@ -1464,7 +1500,7 @@
         { id: "top", key: env2.extensionVersion, build: () => [topBar()] },
         { id: "perms", key: v.missing, build: () => [v.missing.length > 0 ? permissionsCard(v.missing) : null] },
         { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
-        { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost, v.tabId, v.tabUrl, v.canLaunch, starting], build: () => hero(v) },
+        { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost, v.tabId, v.tabUrl, v.canLaunch, starting, personalChoice], build: () => hero(v) },
         { id: "start", key: [starting, startError], build: () => [
           starting ? h("div", { class: "note", attrs: { role: "status" } }, tr("recorder_launching")) : startError ? h("div", { class: "note bad", attrs: { role: "alert" } }, recorderErrorText(lang, startError)) : null
         ] },

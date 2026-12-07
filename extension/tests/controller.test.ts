@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DaemonError, type DaemonClient } from "../src/background/api";
+import { DaemonError, type DaemonClient, type ExtensionConfig } from "../src/background/api";
 import type { Badge } from "../src/background/badge";
 import { Controller, TAB_SETTLE_MS } from "../src/background/controller";
 import { Outbox } from "../src/background/outbox";
@@ -29,7 +29,8 @@ class FakeDaemon {
   postFailure: DaemonError | null = null;
   healthFailure: DaemonError | null = null;
   health = { ok: true, version: "0.1.0", protocol: 1 };
-  config = { protocol: 1, platforms: { meet: { enabled: true, start: "ask" } }, exclude: ["secret"] };
+  config: ExtensionConfig = { protocol: 1, platforms: { meet: { enabled: true, start: "ask" } }, exclude: ["secret"] };
+  invites: string[] = [];
   received: string[] = [];
   /** Every event posted, whole. */
   events: unknown[] = [];
@@ -54,6 +55,10 @@ class FakeDaemon {
         this.configCalls++;
         if (this.postFailure?.kind === "unauthorized") throw this.postFailure;
         return this.config;
+      },
+      guestCommand: async (room: string, startGuest: boolean) => {
+        if (startGuest) this.invites.push(room);
+        return { role: "guest", state: "joining", name: "Test bot" };
       },
       settings: async () => {
         if (this.settingsFailure) throw this.settingsFailure;
@@ -94,7 +99,13 @@ interface Rig {
 }
 
 async function rig(
-  options: { paired?: boolean; capBytes?: number; askTab?: (tabId: number, frameId: number) => Promise<unknown>; missingOrigins?: () => Promise<string[]> } = {},
+  options: {
+    paired?: boolean;
+    capBytes?: number;
+    askTab?: (tabId: number, frameId: number) => Promise<unknown>;
+    missingOrigins?: () => Promise<string[]>;
+    startLocalDaemon?: () => Promise<boolean>;
+  } = {},
   shared?: Partial<Rig>,
 ): Promise<Rig> {
   const daemon = shared?.daemon ?? new FakeDaemon();
@@ -117,11 +128,48 @@ async function rig(
     schedule: (run, ms) => void timers.push({ ms, run }),
     askTab: options.askTab,
     missingOrigins: options.missingOrigins,
+    startLocalDaemon: options.startLocalDaemon,
+    extensionVersion: "0.1.0",
   });
   return { controller, daemon, badges, local, session, clock, timers, outbox, dbName };
 }
 
 const lastBadge = (r: Rig) => r.badges.at(-1)!;
+
+describe("in-call recording actions", () => {
+  const room = "https://telemost.yandex.ru/private-join/1234";
+
+  it("leaves the service stopped on join, then prepares it separately from inviting the bot", async () => {
+    const daemon = new FakeDaemon();
+    daemon.config.platforms.telemost = { enabled: true, start: "ask", choose_recorder: true, guest_available: true };
+    daemon.healthFailure = new DaemonError("unreachable", "offline");
+    const launch = vi.fn(async () => {
+      daemon.healthFailure = null;
+      return true;
+    });
+    const { controller, local } = await rig({ startLocalDaemon: launch }, { daemon });
+    await saveToken(local, "tok");
+    await controller.handle({ kind: "auth_changed" });
+    await controller.handle({ kind: "get_config" }, 7, 1, room);
+    expect(launch).not.toHaveBeenCalled();
+    expect(daemon.invites).toEqual([]);
+    await expect(controller.handle({ kind: "prepare_recording_choice" }, 7, 1, room)).resolves.toEqual({ ok: true });
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(daemon.invites).toEqual([]);
+    await expect(controller.handle({ kind: "invite_guest" }, 7, 1, `${room}?credential=synthetic`)).resolves.toEqual({ ok: true });
+    expect(daemon.invites).toEqual([room]);
+  });
+
+  it("does not wake or act on a request outside a Telemost room", async () => {
+    const launch = vi.fn(async () => true);
+    const { controller, daemon } = await rig({ startLocalDaemon: launch });
+    for (const kind of ["prepare_recording_choice", "invite_guest"] as const) {
+      await expect(controller.handle({ kind }, 7, 1, "https://example.test/")).resolves.toEqual({ ok: false, error: "unavailable" });
+    }
+    expect(launch).not.toHaveBeenCalled();
+    expect(daemon.invites).toEqual([]);
+  });
+});
 
 describe("pairing state", () => {
   it("starts unpaired without a token: badge ! with a pairing hint", async () => {
