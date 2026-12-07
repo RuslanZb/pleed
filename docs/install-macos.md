@@ -58,7 +58,7 @@ It speaks English or Russian (system language, or `--lang en` / `--lang ru`) and
 2. **Transcription**: the engine and model recommended for this Mac (Apple silicon: `mlx-whisper` with `whisper-large-v3-turbo`, 1.6 GB; Intel: `faster-whisper`). Setup names the model and its download size, then downloads it with a progress bar. A model that is already downloaded is not fetched again. If the disk has no room for the model plus 0.5 GB, setup does not start the download: it says how much space is missing, goes on with the other steps, and the summary marks the transcription as not finished. See [engines.md](engines.md).
 3. **Settings**: the defaults. The language of your calls is detected per call (`auto`), your own microphone track gets the name the call shows for you, transcripts go to `~/pleed/transcripts` as Markdown and JSON, recording starts with **Ask** on every platform (see [privacy.md](privacy.md#consent-and-start-modes)), and no calendar is connected.
 4. **Background service**: installs a launchd agent (`io.github.pleed`) that starts pleed at login, and checks that it answers.
-5. **Browser extension**, the only part that needs you: setup copies the extension into a stable folder, opens that folder and prints the steps to load it (below) in your default browser, or in the first supported browser it finds. Other browsers it finds are named on one line with the command for them (`pleed extension open --browser <name>`); when it recognises none, it prints the steps for both kinds of browser. Then it shows a large 6-digit pairing code and waits up to 10 minutes for the extension to use it.
+5. **Browser extension.** For Chrome, setup opens the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff). Click **Add to Chrome**. In Firefox, setup opens the signed extension link. Click **Add**. For other browsers, follow the terminal instructions. Setup then displays a six-digit code and waits up to 10 minutes for pairing.
 6. **All set**: the result of every check `pleed doctor` makes and how to make a test call. Then setup opens the settings page in your browser: change the engine and model, language, your name, folders, file names and formats, recording per platform, and connect a calendar there.
 
 If a step fails, setup says why and offers to try again or skip it (type the number of your choice); the run always ends with the checks.
@@ -75,20 +75,25 @@ A plain `pleed setup` needs a terminal; run without one (from a script or anothe
 
 ## 3. Load the extension in your browser
 
-`pleed setup` does the copying and prints these steps with the real paths. To do it again later, or for another browser, run `pleed extension open` (add `--browser chrome`, `--browser zen` and so on; `pleed extension --help` lists the names). The extension lives in the pleed data folder, `~/Library/Application Support/pleed/extension/`, and keeps its path across updates.
+**Chrome.** Open pleed in the [Chrome Web Store](https://chromewebstore.google.com/detail/pleed/jnpkgbafoigdbcekfmcpllmlhaiapoff) and click **Add to Chrome**. If the extension is already installed, continue to pairing. To reopen the listing, run `pleed extension open --browser chrome`.
 
-**Chrome and other Chromium browsers**
+For another browser, run `pleed extension open --browser <name>` and follow the prompts.
+
+<details>
+<summary>Install from a folder in Chrome or another Chromium browser</summary>
+
+For Chrome, run `pleed extension open --browser chrome --unpacked`.
 
 1. Open `chrome://extensions` (paste it into the address bar; Edge: `edge://extensions`, Brave: `brave://extensions`).
 2. Turn on **Developer mode** (the switch at the top right).
 3. Press **Load unpacked** and choose `~/Library/Application Support/pleed/extension/chromium`. In the file dialog, Cmd+Shift+G lets you paste the path.
 4. Pin pleed: the puzzle icon in the toolbar, then the pin next to pleed.
 
+</details>
+
 **Firefox, Zen, LibreWolf, Floorp, Firefox Developer Edition, Nightly**
 
-Every release has a build signed by Mozilla. When your copy of pleed is a released version, `pleed setup` downloads the signed build of that version as `pleed-signed.xpi` into `~/Library/Application Support/pleed/extension/` (`pleed extension path --browser firefox` prints it). Open `about:addons`, press the gear, **Install Add-on From File…** and choose `pleed-signed.xpi`. It stays after the browser restarts, in every browser of the family.
-
-Without a signed build (no network during setup, or a copy of pleed installed from the latest code rather than a release, so the release holds another build; setup says which), the steps it prints fall back to the unsigned build: Zen, LibreWolf, Floorp, Developer Edition and Nightly install `pleed.xpi` from the same folder the same way (all except Zen first need `xpinstall.signatures.required` set to `false` in `about:config`); release Firefox can only load it until a restart: `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on…**, `manifest.json` in `~/Library/Application Support/pleed/extension/firefox`.
+For Firefox or a Firefox-based browser, run `pleed extension open --browser firefox` (use `zen` for Zen). Setup opens the public Mozilla download, with the [signed 0.1.0 release](https://github.com/Zaitun101/pleed/releases/download/v0.1.0/pleed-firefox-0.1.0.xpi) as a fallback while the listing is unavailable. Confirm the installation in the browser and enter the code. If pleed is already installed, continue to pairing.
 
 After an update Firefox may not grant the new sites to the extension: the popup then shows **Allow pleed on call sites**; press **Allow** and reload the call tabs ([troubleshooting](troubleshooting.md#firefox-zen-the-popup-says-allow-pleed-on-call-sites-or-the-record-button-stays-grey-on-a-call-page)).
 
@@ -124,7 +129,7 @@ This fetches the latest version from the same source and keeps every extra you i
 
 From a checkout: `git pull`, then `uv tool install --reinstall-package pleed "pleed[mlx,openai] @ ./daemon"` from the repository folder. Name every extra you use: this command replaces the installed set.
 
-Then run `pleed setup` once more and keep your settings: it registers the background service again with the new version and copies the new extension over the folders it installed before. Reload the extension in the browser (the circular arrow on its card in `chrome://extensions`; Firefox family with the `.xpi`: install the new `.xpi` the same way as the first time). Then reload the tabs of open calls. Until the browser reloads it, it keeps running the old build: `pleed doctor` (`extension_build`) and the popup warn about that.
+Then run `pleed setup` once more and keep your settings: it registers the background service again with the new version and copies the new extension over the folders it installed before. Chrome updates the store extension automatically. For a folder or file installation, reload the extension in the browser (the circular arrow on its card in `chrome://extensions`; Firefox family with the `.xpi`: install the new `.xpi` the same way as the first time). Then reload the tabs of open calls. Until the browser reloads it, it keeps running the old build: `pleed doctor` (`extension_build`) and the popup warn about that.
 
 ## Uninstall
 
