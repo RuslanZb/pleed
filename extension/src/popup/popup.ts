@@ -6,11 +6,11 @@
  */
 
 import { stateFromError, stateFromHealth, type DaemonClient, type DaemonState, type ExtensionConfig, type SessionSummary } from "../background/api";
-import { clearToken, withPlatformEnabled } from "../background/settings";
+import { clearToken, loadConfig, refreshConfig, withPlatformEnabled } from "../background/settings";
 import { ONBOARDING_PAGE } from "../background/welcome";
 import { DAEMON_KIND, kindsOf, platformOfUrl } from "../shared/permissions";
 import { SERVE_COMMAND, SETUP_COMMAND } from "../shared/install";
-import type { PageNotice, PageStatus, StatusReply, ToPage } from "../shared/messages";
+import type { PageNotice, PageSessionReply, PageStatus, StatusReply, ToPage } from "../shared/messages";
 import { SUPPORTED_PLATFORMS } from "../shared/protocol";
 import { BUILD_ID, buildStale, versionNewer } from "../shared/build";
 import { telemostRoomUrl, type GuestStatus } from "../shared/recording-choice";
@@ -24,6 +24,8 @@ import { platformName, recorderErrorText, sessionStateText, stateText, t, type S
 export const POLL_MS = 2000;
 /** After Record/Stop: give the page a moment to change state, then look again. */
 const AFTER_COMMAND_MS = 300;
+const LAUNCH_TIMEOUT_MS = 14_000;
+type StartAction = "record_start" | "record_personal" | "guest";
 
 export interface Popup {
   refresh(): Promise<void>;
@@ -57,6 +59,9 @@ interface View {
   sessions: SessionSummary[] | null;
   room: string | null;
   guest: GuestStatus | null;
+  tabId: number | undefined;
+  tabUrl: string | undefined;
+  canLaunch: boolean;
 }
 
 /** `12:34`, `02:05`, `1:00:05`. */
@@ -84,6 +89,9 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
   let api: DaemonClient | null = null;
   let selected: "guest" | "personal" | undefined;
   let selectedRoom: string | null = null;
+  let starting = false;
+  let startError: string | null = null;
+  let destroyed = false;
   /** Shown above the footer; cleared by the next successful render. */
   const footerError = h("div", { class: "footer-error", hidden: true, attrs: { role: "alert" } });
   const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -108,8 +116,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     env.closeWindow();
   };
 
-  async function pageStatus(): Promise<PageStatus | null> {
-    const tabId = await env.activeTabId();
+  async function pageStatus(tabId: number | undefined): Promise<PageStatus | null> {
     if (tabId === undefined) return null;
     return (await env.sendToTab<PageStatus>(tabId, { kind: "page_status" })) ?? null;
   }
@@ -132,19 +139,22 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       daemon = stateFromHealth(health);
       if (daemon.kind === "ok") {
         if (!client.paired) daemon = { kind: "unpaired" };
-        else config = await client.api.extensionConfig(); // proves the token still works
+        else config = await refreshConfig(client.api, env.store); // proves the token still works
       }
     } catch (error) {
       daemon = stateFromError(error);
     }
     const ready = daemon.kind === "ok" && config !== null;
-    const [page, background, sessions, tabUrl] = await Promise.all([
+    const [tabId, tabUrl] = await Promise.all([env.activeTabId(), env.activeTabUrl().catch(() => undefined)]);
+    const canLaunch = daemon.kind === "unreachable" && client.paired && env.startLocalDaemon !== undefined &&
+      (await env.platformInfo().catch(() => null))?.os === "win";
+    const [page, background, sessions, cached] = await Promise.all([
       // The page records whatever the daemon's state: with a token, a running call is shown (and can be
       // stopped) even offline or when the daemon has just refused the token.
-      client.paired ? pageStatus() : null,
+      client.paired ? pageStatus(tabId) : null,
       env.send<StatusReply>({ kind: "get_status" }).catch(() => null),
       ready ? client.api.sessions(5).catch(() => null) : null,
-      env.activeTabUrl().catch(() => undefined),
+      canLaunch ? loadConfig(env.store) : null,
     ]);
     const missing = background?.missingOrigins ?? [];
     const reload = background?.reloadOrigins ?? [];
@@ -152,7 +162,82 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     const room = telemostRoomUrl(tabUrl);
     const guest = ready && room
       ? await client.api.guestStatus(room).catch(() => null) : null;
-    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? null, sessions, room, guest };
+    return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === undefined, platforms: config?.platforms ?? cached?.platforms ?? null, sessions, room, guest, tabId, tabUrl, canLaunch };
+  }
+
+  function canRecord(page: PageStatus | null): boolean {
+    return page?.state === "idle" || page?.state === "consent" || page?.state === "buffering";
+  }
+
+  function canUseChooser(v: View): boolean {
+    const entry = v.platforms?.telemost;
+    return !!(v.room && entry?.choose_recorder && entry.enabled &&
+      v.page?.state !== "disabled" && v.page?.state !== "excluded");
+  }
+
+  /** The only caller of Native Messaging. The requested recording is dispatched after the
+   * session, pairing and current settings have all been rechecked, never from a poll. */
+  async function startOffline(v: View, action: StartAction): Promise<void> {
+    if (starting || !v.canLaunch || v.tabId === undefined || !v.tabUrl) return;
+    const tabId = v.tabId;
+    const unchanged = async () => {
+      const [currentId, url] = await Promise.all([env.activeTabId(), env.activeTabUrl()]);
+      if (destroyed || currentId !== tabId || url !== v.tabUrl) throw new Error("call_changed");
+    };
+    starting = true;
+    startError = null;
+    if (view) render(view);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const prepare = async () => {
+        await unchanged();
+        const session = action === "guest" ? null
+          : (await env.sendToTab<PageSessionReply>(tabId, { kind: "page_session" }))?.session;
+        if (action !== "guest" && !session) throw new Error("call_changed");
+        const client = await daemonClient(env);
+        if (!client.paired || destroyed || !await env.startLocalDaemon?.()) throw new Error("launch_failed");
+        const health = await client.api.health();
+        if (!health.ok || health.version !== env.extensionVersion || stateFromHealth(health).kind !== "ok") {
+          throw new Error("launch_failed");
+        }
+        const config = await refreshConfig(client.api, env.store);
+        if (buildStale(env.buildId ?? BUILD_ID, config.bundled_builds)) throw new Error("launch_failed");
+        const page = await pageStatus(tabId);
+        await unchanged();
+        const platform = action === "record_start" ? page?.platform : "telemost";
+        const settings = platform ? config.platforms[platform] : undefined;
+        if (!settings?.enabled || page?.state === "disabled" || page?.state === "excluded") {
+          throw new Error("unavailable");
+        }
+        if (action === "guest" && (!settings.choose_recorder || !settings.guest_available)) throw new Error("unavailable");
+        if (action === "record_personal" && (!settings.choose_recorder || page?.state !== "choose")) throw new Error("unavailable");
+        if (action === "record_start" && (settings.choose_recorder || !canRecord(page))) throw new Error("unavailable");
+        return { api: client.api, session };
+      };
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("launch_failed")), LAUNCH_TIMEOUT_MS);
+      });
+      const prepared = await Promise.race([prepare(), timeout]);
+      if (destroyed) return;
+      if (action === "guest") {
+        await prepared.api.guestCommand(v.room!, true);
+      } else {
+        const reply = await env.sendToTab<{ ok?: boolean; error?: string }>(
+          tabId, { kind: action, expectedSession: prepared.session! },
+        );
+        if (!reply?.ok) throw new Error(reply?.error ?? "call_changed");
+      }
+    } catch (error) {
+      const reason = reasonOf(error);
+      startError = /^[a-z_]+$/.test(reason) ? reason : "launch_failed";
+    } finally {
+      clearTimeout(timer);
+      if (view && !destroyed) {
+        await refresh();
+      }
+      starting = false;
+      if (view && !destroyed) render(view);
+    }
   }
 
   async function refresh(): Promise<void> {
@@ -206,13 +291,14 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     );
   }
 
-  function bigButton(kind: "record" | "stop", disabled: boolean): HTMLButtonElement {
+  function bigButton(kind: "record" | "stop", disabled: boolean, offline?: View): HTMLButtonElement {
     const label = kind === "record" ? tr("record_button") : tr("stop_button");
     const glyph = kind === "record" ? h("span", { class: "rec-glyph", attrs: { "aria-hidden": "true" } }) : h("span", { class: "stop-glyph", attrs: { "aria-hidden": "true" } });
-    const button = h("button", { type: "button", class: `btn btn-xl ${kind === "record" ? "btn-record" : "btn-stop"}`, disabled }, glyph, label);
+    const button = h("button", { type: "button", class: `btn btn-xl ${kind === "record" ? "btn-record" : "btn-stop"}`, disabled: disabled || starting }, glyph, label);
     button.addEventListener("click", () => {
       button.disabled = true;
-      void command({ kind: kind === "record" ? "record_start" : "record_stop" });
+      if (offline) void startOffline(offline, "record_start");
+      else void command({ kind: kind === "record" ? "record_start" : "record_stop" });
     });
     return button;
   }
@@ -241,6 +327,11 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
           ),
         ];
       case "unreachable":
+        if (v.canLaunch && v.tabId !== undefined && v.tabUrl) {
+          const offline = heroShell("off", icon("alert"), [tr("hero_offline")], tr("sub_offline"),
+            canUseChooser(v) ? null : canRecord(page) ? bigButton("record", false, v) : null);
+          return [offline, ...(canUseChooser(v) ? [choiceHero(v, v.room!)] : []), offlineFix()];
+        }
         return [heroShell("off", icon("alert"), [tr("hero_offline")], tr("sub_offline")), offlineFix()];
       case "ok":
         break;
@@ -254,7 +345,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       }
     }
     const guestActive = v.guest && v.guest.state !== "stopped" && v.guest.state !== "failed";
-    if (v.room && (guestActive || v.platforms?.telemost?.choose_recorder && v.platforms.telemost.enabled && page?.state !== "disabled" && page?.state !== "excluded")) {
+    if (v.room && (guestActive || canUseChooser(v))) {
       return [choiceHero(v, v.room)];
     }
     return [pageHero(page, v)];
@@ -274,13 +365,14 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       h("option", { value: "personal" }, tr("recorder_personal")),
     );
     selector.value = selected ?? (entry?.guest_available ? "guest" : "personal");
+    selector.disabled = starting;
     const button = h("button", { type: "button", class: `btn btn-xl ${active ? "btn-stop" : "btn-record"}` });
     const hint = h("p", { class: "empty-line" });
     function update(): void {
       const personal = selector.value === "personal";
       hint.textContent = personal ? tr("recorder_notice") : entry?.guest_name ?? "";
       button.textContent = personal ? tr("recorder_confirm") : tr("recorder_invite");
-      button.disabled = personal ? v.page?.state !== "choose" : !entry?.guest_available;
+      button.disabled = starting || (personal ? v.page?.state !== "choose" : !entry?.guest_available);
     }
     selector.addEventListener("change", () => {
       selected = selector.value === "guest" ? "guest" : "personal";
@@ -295,6 +387,10 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
     button.addEventListener("click", () => {
       button.disabled = true;
       error.hidden = true;
+      if (v.canLaunch) {
+        void startOffline(v, selector.value === "guest" ? "guest" : "record_personal");
+        return;
+      }
       void (async () => {
         if (active || selector.value === "guest") {
           await api?.guestCommand(room, !active);
@@ -525,7 +621,11 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
       { id: "top", key: env.extensionVersion, build: () => [topBar()] },
       { id: "perms", key: v.missing, build: () => [v.missing.length > 0 ? permissionsCard(v.missing) : null] },
       { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
-      { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost], build: () => hero(v) },
+      { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost, v.tabId, v.tabUrl, v.canLaunch, starting], build: () => hero(v) },
+      { id: "start", key: [starting, startError], build: () => [
+        starting ? h("div", { class: "note", attrs: { role: "status" } }, tr("recorder_launching"))
+          : startError ? h("div", { class: "note bad", attrs: { role: "alert" } }, recorderErrorText(lang, startError)) : null,
+      ] },
       { id: "notice", key: v.page?.notice ?? null, build: () => [noticeLine(v.page?.notice)] },
       { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env.extensionVersion }) : tr("note_build_stale"))) : null] },
       { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon("alert"), h("div", {}, tr("note_lost_audio"))) : null] },
@@ -570,6 +670,7 @@ export function mountPopup(root: HTMLElement, env: UiEnv): Popup {
   return {
     refresh,
     destroy() {
+      destroyed = true;
       clearInterval(poll);
       clearInterval(tick);
     },

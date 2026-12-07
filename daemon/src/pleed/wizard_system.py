@@ -419,6 +419,11 @@ class RealSystem:
             raise SetupError(str(exc), f"log: {paths.data_dir() / 'daemon.log'}") from None
         return True
 
+    def service_on_demand(self) -> bool:
+        from pleed.native_host import configured
+
+        return configured()
+
     def wait_for_daemon(self) -> dict[str, Any] | None:
         deadline = time.monotonic() + DAEMON_WAIT_S
         while time.monotonic() < deadline:

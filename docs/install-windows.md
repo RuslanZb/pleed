@@ -99,6 +99,20 @@ Pairing lets this browser talk to pleed on your computer. Click the pleed icon i
 
 The popup then shows **Ready**. Pair another browser any time with `pleed pair`.
 
+### Start from the Chrome popup
+
+After pairing, run this in PowerShell:
+
+```powershell
+pleed extension native-host install
+```
+
+For the Chrome Web Store build, pass `--extension-id` with the ID on the pleed card in `chrome://extensions`. This registers the launcher for the current Windows user and one Chrome extension. The pleed task will no longer run at login or on a timer.
+
+With the daemon stopped, a recording action in the pleed popup starts it and then continues with the action you selected. Tell the participants before confirming a recording from your own Telemost tab. Opening the browser, a page, or the popup leaves the daemon stopped. To start it yourself, run `schtasks /Run /TN pleed`.
+
+Run `pleed extension native-host uninstall` to remove Chrome's launch access. The task remains available for manual starts and your data is kept.
+
 ## 5. Make a test call
 
 Open [meet.new](https://meet.new) and join the call. With the start mode **Ask**, a banner at the top centre of the page asks "Record this call?". Press **Record** (or **Record this call** in the popup). The toolbar icon turns red while it records.

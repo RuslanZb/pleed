@@ -35,6 +35,7 @@ from pleed import (
     doctor,
     engines,
     hooks,
+    native_host,
     paths,
     retention,
     secrets,
@@ -905,6 +906,10 @@ def uninstall(
         raise _fail(
             f"could not remove the service ({exc}); nothing was deleted. Fix that and run it again."
         ) from None
+    try:
+        native_host.unregister()
+    except OSError as exc:
+        raise _fail(f"could not remove the Chrome launcher ({exc})") from None
     auth.PairingManager().revoke_all()
     if keep_data:
         typer.echo("Service and pairings removed; settings, sessions and keys kept.")

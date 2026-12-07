@@ -192,6 +192,9 @@ class FakeSystem:
             return self.health  # type: ignore[return-value]
         return HEALTHY if self.service_state == "running" else None
 
+    def service_on_demand(self) -> bool:
+        return False
+
     def wait_for_daemon(self) -> dict | None:
         return self._health()
 

@@ -6,13 +6,16 @@ the numbered steps in the interface language. It never writes into a browser pro
 
 from __future__ import annotations
 
+import sys
 from typing import Annotated
 
 import typer
 
-from pleed import browser_profiles, browsers, extension_install
+from pleed import CHROME_EXTENSION_ID, browser_profiles, browsers, extension_install, native_host
 from pleed.cli_common import _fail, _load_settings
 from pleed.cli_i18n import pick_language
+from pleed.service.base import ServiceError
+from pleed.service.windows import TaskSchedulerManager
 
 # Replaced in tests; the real one starts programs.
 _RUN: extension_install.Runner = extension_install.run_command
@@ -22,6 +25,8 @@ extension_app = typer.Typer(
     help="Install the browser extension that ships with pleed.",
     invoke_without_command=True,
 )
+native_app = typer.Typer(name="native-host", help="Manage the per-user Windows launcher for Chrome.")
+extension_app.add_typer(native_app)
 
 BrowserOpt = Annotated[
     str | None,
@@ -94,3 +99,27 @@ def extension_path(browser: BrowserOpt = None) -> None:
     xpi = installed.signed_xpi or installed.xpi  # the signed build is the one to install when there is one
     if xpi is not None:
         typer.echo(str(xpi))
+
+
+@native_app.command("install")
+def native_install(
+    extension_id: Annotated[
+        str, typer.Option(help="The ID on the Pleed extension card in Chrome.")
+    ] = CHROME_EXTENSION_ID,
+) -> None:
+    """Enable Chrome launch on demand. Replace Pleed's Windows login and retry triggers."""
+    try:
+        path = native_host.register(extension_id)
+        TaskSchedulerManager().install([sys.executable, "-m", "pleed"], on_demand=True)
+    except (OSError, ValueError, ServiceError) as exc:
+        raise _fail(str(exc)) from None
+    typer.echo(f"Registered {path}. The Pleed task now starts only on demand.")
+
+
+@native_app.command("uninstall")
+def native_uninstall() -> None:
+    """Remove Chrome's launcher. The Windows task still supports a manual start."""
+    try:
+        native_host.unregister()
+    except OSError as exc:
+        raise _fail(str(exc)) from None

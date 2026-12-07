@@ -874,6 +874,9 @@ class Service(Step):
         if not ctx.system.install_service():
             ui.status("warn", t("service.unsupported"), "pleed serve")
             return "warn"
+        if ctx.system.service_on_demand():
+            ui.status("ok", t("service.on_demand"))
+            return "ok"
         ui.status("ok", t("service.installed"))
         health = ctx.system.wait_for_daemon()
         port = ctx.settings.server.port

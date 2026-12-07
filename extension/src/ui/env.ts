@@ -5,6 +5,7 @@
 
 import { DaemonClient, type FetchLike } from "../background/api";
 import { chromeLocalStore, loadAuth, type KeyValueStore } from "../background/settings";
+import { browserOf } from "../shared/browser";
 import type { ToBackground, ToPage } from "../shared/messages";
 import { uiLang, type Lang } from "../popup/i18n";
 
@@ -20,6 +21,7 @@ export interface UiEnv {
   activeTabId(): Promise<number | undefined>;
   /** The URL of the active tab; undefined when the browser hides it (no host permission for the site). */
   activeTabUrl(): Promise<string | undefined>;
+  startLocalDaemon?(): Promise<boolean>;
   /** `permissions.request`: must be called straight from a click handler (a user gesture). */
   requestPermissions(origins: string[]): Promise<boolean>;
   /** Undefined when the tab has no content script of ours (not a call page). */
@@ -32,6 +34,8 @@ export interface UiEnv {
 }
 
 export function chromeEnv(): UiEnv {
+  const nativeLaunch = chrome.runtime.getManifest().permissions?.includes("nativeMessaging") &&
+    browserOf(navigator.userAgent).startsWith("chrome/");
   return {
     lang: uiLang(),
     extensionVersion: chrome.runtime.getManifest().version,
@@ -46,6 +50,12 @@ export function chromeEnv(): UiEnv {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       return tab?.url;
     },
+    ...(nativeLaunch ? {
+      async startLocalDaemon() {
+        const answer: unknown = await chrome.runtime.sendNativeMessage("org.pleed.launch", { action: "start" });
+        return typeof answer === "object" && answer !== null && "ok" in answer && answer.ok === true;
+      },
+    } : {}),
     requestPermissions: (origins) => chrome.permissions.request({ origins }),
     async sendToTab<T>(tabId: number, message: ToPage) {
       try {

@@ -118,8 +118,8 @@ export interface OkReply {
 
 /** Popup -> the call page of the active tab. */
 export type ToPage =
-  | { kind: "record_start" } // «Record this call»
-  | { kind: "record_personal" }
+  | { kind: "record_start"; expectedSession?: string } // «Record this call»
+  | { kind: "record_personal"; expectedSession?: string }
   | { kind: "guest_start" }
   | { kind: "guest_status" }
   | { kind: "record_stop" } // «Stop»

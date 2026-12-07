@@ -1,6 +1,7 @@
 /** Fakes for the popup and onboarding tests: a daemon behind `fetch`, the browser behind `UiEnv`. */
 
 import type { SessionSummary } from "../src/background/api";
+import type { PlatformRecording } from "../src/shared/recording-choice";
 import { saveToken } from "../src/background/settings";
 import { isAllowedSender, type MessageSender, type PageStatus, type StatusReply, type ToBackground, type ToPage } from "../src/shared/messages";
 import type { UiEnv } from "../src/ui/env";
@@ -31,7 +32,7 @@ export class FakeDaemon {
   locked = false;
   /** Set: `POST /v1/ui-token` fails with HTTP 500 and this error. */
   uiTokenError: string | null = null;
-  platforms: Record<string, { enabled: boolean; start: string }> = { meet: { enabled: true, start: "ask" } };
+  platforms: Record<string, PlatformRecording> = { meet: { enabled: true, start: "ask" } };
   sessions: SessionSummary[] = [];
   /** `bundled_builds` of the extension config (undefined: a daemon that predates build ids). */
   bundledBuilds: Record<string, string> | undefined = undefined;
@@ -58,6 +59,8 @@ export class FakeDaemon {
     if (route === "GET /v1/extension-config") {
       return json(200, { protocol: 1, platforms: this.platforms, exclude: [], ...(this.bundledBuilds ? { bundled_builds: this.bundledBuilds } : {}) });
     }
+    if (route === "GET /v1/recorder") return json(200, null);
+    if (route === "POST /v1/recorder") return json(200, { role: "guest", state: "joining", name: "pleed" });
     if (route === "GET /v1/settings") return json(200, { settings: { platforms: this.platforms, hooks: {} }, schema: {}, readonly: ["hooks"] });
     if (route === "PUT /v1/settings") {
       this.platforms = body.platforms;
@@ -143,6 +146,7 @@ export function fakeEnv(options: { lang?: "en" | "ru"; paired?: boolean; sender?
     async sendToTab<T>(tabId: number, message: ToPage): Promise<T | undefined> {
       env.toTabs.push({ tabId, message });
       if (message.kind === "page_status") return (env.page ?? undefined) as T | undefined;
+      if (message.kind === "page_session") return { session: "test-session", tabState: null } as T;
       return { ok: true } as T;
     },
     openTab(url: string) {

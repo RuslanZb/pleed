@@ -216,6 +216,8 @@ export class Relay {
       // The popup asks every frame of the tab and takes the first answer, so a frame with nothing to
       // say (no platform, no session) stays silent instead of answering `undefined` / `ok: false`.
       const owns = this.session !== null;
+      if ((command?.kind === "record_start" || command?.kind === "record_personal") &&
+        command.expectedSession !== undefined && command.expectedSession !== this.session?.id) return false;
       if (command?.kind === "page_status") {
         const status = this.status();
         if (status) sendResponse(status);

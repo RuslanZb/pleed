@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadAuth } from "../src/background/settings";
+import { loadAuth, refreshConfig } from "../src/background/settings";
 import { mountPopup, type Popup } from "../src/popup/popup";
 import { codeField } from "../src/ui/code-field";
+import { daemonClient } from "../src/ui/env";
 import { EXT_ORIGIN, fakeEnv, paste, session, settle, text, type FakeEnv } from "./ui-helpers";
 
 const NOW = Date.UTC(2026, 11, 4, 9, 0, 0);
@@ -28,6 +29,79 @@ async function open(env: FakeEnv): Promise<HTMLElement> {
 
 const hero = (root: HTMLElement) => root.querySelector<HTMLElement>(".hero")!;
 const mainButton = (root: HTMLElement) => hero(root).querySelector<HTMLButtonElement>("button.btn-xl");
+
+describe("Windows on-demand actions", () => {
+  async function offlineTelemost(): Promise<FakeEnv> {
+    const env = fakeEnv();
+    env.platform = { os: "win", arch: "x86-64" };
+    env.activeUrl = "https://telemost.yandex.ru/j/1234";
+    env.page = { platform: "telemost", state: "choose" };
+    env.daemon.version = env.extensionVersion;
+    env.daemon.platforms.telemost = { enabled: true, start: "ask", choose_recorder: true, guest_available: true };
+    await refreshConfig((await daemonClient(env)).api, env.store);
+    env.daemon.up = false;
+    env.startLocalDaemon = vi.fn(async () => {
+      env.daemon.up = true;
+      return true;
+    });
+    return env;
+  }
+
+  function choosePersonal(root: HTMLElement): HTMLButtonElement {
+    const selector = root.querySelector("select")!;
+    selector.value = "personal";
+    selector.dispatchEvent(new Event("change"));
+    return root.querySelector<HTMLButtonElement>(".btn-record")!;
+  }
+
+  it("only wakes from a click and starts the chosen personal recording once", async () => {
+    const env = await offlineTelemost();
+    const root = await open(env);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(env.startLocalDaemon).not.toHaveBeenCalled();
+    const button = choosePersonal(root);
+    button.click();
+    button.click();
+    await settle(vi);
+    expect(env.startLocalDaemon).toHaveBeenCalledTimes(1);
+    expect(env.toTabs.filter(({ message }) => message.kind === "record_personal")).toEqual([
+      { tabId: 7, message: { kind: "record_personal", expectedSession: "test-session" } },
+    ]);
+    expect(env.daemon.called("POST", "/v1/recorder")).toHaveLength(0);
+  });
+
+  it("wakes for the invitation and continues with only the original guest action", async () => {
+    const env = await offlineTelemost();
+    const root = await open(env);
+    root.querySelector<HTMLButtonElement>(".btn-record")!.click();
+    await settle(vi);
+    expect(env.startLocalDaemon).toHaveBeenCalledTimes(1);
+    expect(env.daemon.called("POST", "/v1/recorder")).toMatchObject([
+      { body: { role: "guest", url: env.activeUrl } },
+    ]);
+    expect(env.toTabs.some(({ message }) => message.kind === "record_personal")).toBe(false);
+  });
+
+  it.each(["wrong-tab", "unpaired", "incompatible", "disabled"] as const)(
+    "never starts the recording after the wake when %s", async (failure) => {
+      const env = await offlineTelemost();
+      env.startLocalDaemon = async () => {
+        env.daemon.up = true;
+        if (failure === "wrong-tab") env.activeTab = 8;
+        if (failure === "unpaired") env.daemon.token = "rotated";
+        if (failure === "incompatible") env.daemon.protocol = 2;
+        if (failure === "disabled") env.daemon.platforms.telemost!.enabled = false;
+        return true;
+      };
+      const root = await open(env);
+      choosePersonal(root).click();
+      await settle(vi);
+      expect(env.toTabs.some(({ message }) => message.kind === "record_personal")).toBe(false);
+      expect(env.daemon.called("POST", "/v1/recorder")).toHaveLength(0);
+      expect(root.querySelector("[role=alert]")).not.toBeNull();
+    },
+  );
+});
 
 function type(input: HTMLInputElement, value: string): void {
   input.value = value;

@@ -505,6 +505,7 @@
         if (!isTrustedPageCommand(sender, this.runtime.id, this.runtime.origin)) return false;
         const command = message;
         const owns = this.session !== null;
+        if ((command?.kind === "record_start" || command?.kind === "record_personal") && command.expectedSession !== void 0 && command.expectedSession !== this.session?.id) return false;
         if (command?.kind === "page_status") {
           const status = this.status();
           if (status) sendResponse(status);

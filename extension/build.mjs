@@ -81,6 +81,7 @@ export function manifestFor(target, base, version, publicKey) {
     // The key pins the extension id, which the daemon's CORS check expects.
     manifest.key = publicKey;
     manifest.minimum_chrome_version = "116";
+    manifest.permissions = [...base.permissions, "nativeMessaging"];
     manifest.background = { service_worker: "background.js" };
   } else {
     manifest.background = { scripts: ["background.js"] };

@@ -15,7 +15,7 @@
 
   // src/shared/build.ts
   var DEV_BUILD = "dev";
-  var BUILD_ID = true ? "firefox-0944e75de43b" : DEV_BUILD;
+  var BUILD_ID = true ? "firefox-0643e873bf05" : DEV_BUILD;
   var BUILD_RE = /^(chrome|firefox)-[0-9a-f]{12}$/;
   function buildTarget(build) {
     return BUILD_RE.exec(build)?.[1] ?? null;
@@ -216,6 +216,7 @@
   var chromeLocalStore = () => chrome.storage.local;
   var TOKEN = "token";
   var BASE_URL = "baseUrl";
+  var CONFIG = "extensionConfig";
   async function loadAuth(store) {
     const stored = await store.get([TOKEN, BASE_URL]);
     return {
@@ -225,6 +226,36 @@
   }
   var saveToken = (store, token) => store.set({ [TOKEN]: token });
   var clearToken = (store) => store.remove([TOKEN]);
+  var DEFAULT_CONFIG = {
+    protocol: PROTOCOL_VERSION,
+    platforms: {
+      meet: { enabled: true, start: "ask" },
+      telemost: { enabled: true, start: "ask" },
+      discord: { enabled: true, start: "ask" },
+      zoom: { enabled: true, start: "ask" }
+    },
+    exclude: []
+  };
+  function isConfig(value) {
+    if (typeof value !== "object" || value === null) return false;
+    const { protocol, platforms, exclude } = value;
+    if (typeof protocol !== "number") return false;
+    if (typeof platforms !== "object" || platforms === null) return false;
+    const platformsOk = Object.values(platforms).every(
+      (p) => typeof p === "object" && p !== null && typeof p.enabled === "boolean" && typeof p.start === "string"
+    );
+    return platformsOk && Array.isArray(exclude) && exclude.every((x) => typeof x === "string");
+  }
+  async function loadConfig(store) {
+    const stored = (await store.get([CONFIG]))[CONFIG];
+    return isConfig(stored) ? stored : DEFAULT_CONFIG;
+  }
+  async function refreshConfig(api, store) {
+    const config = await api.extensionConfig();
+    if (!isConfig(config)) throw new DaemonError("server", "malformed extension config");
+    await store.set({ [CONFIG]: config });
+    return config;
+  }
   function withPlatformEnabled(reply, platform, enabled) {
     return withPlatformField(reply, platform, { enabled });
   }
@@ -252,6 +283,9 @@
     recorder_personal: "Record from my tab",
     recorder_notice: "Tell everyone in the call that pleed will record audio for a transcript. Then confirm to start.",
     recorder_invite: "Invite recorder",
+    recorder_launching: "Starting the local pleed daemon\u2026",
+    recorder_error_launch_failed: "Could not start or connect to pleed. Check the Windows launcher or start pleed manually and try again.",
+    recorder_error_call_changed: "The active call changed. Open the intended call and try again.",
     recorder_confirm: "I\u2019ve told the participants. Start recording",
     recorder_joining: "Opening the recorder",
     recorder_waiting: "Waiting for admission",
@@ -364,6 +398,9 @@
     recorder_personal: "\u0417\u0430\u043F\u0438\u0441\u0430\u0442\u044C \u0438\u0437 \u043C\u043E\u0435\u0439 \u0432\u043A\u043B\u0430\u0434\u043A\u0438",
     recorder_notice: "\u041F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0434\u0438\u0442\u0435 \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u043E\u0432, \u0447\u0442\u043E pleed \u0437\u0430\u043F\u0438\u0448\u0435\u0442 \u0437\u0432\u0443\u043A \u0434\u043B\u044F \u0441\u0442\u0435\u043D\u043E\u0433\u0440\u0430\u043C\u043C\u044B. \u0417\u0430\u0442\u0435\u043C \u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u0435 \u043D\u0430\u0447\u0430\u043B\u043E \u0437\u0430\u043F\u0438\u0441\u0438.",
     recorder_invite: "\u041F\u0440\u0438\u0433\u043B\u0430\u0441\u0438\u0442\u044C \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442\u0430",
+    recorder_launching: "\u0417\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u043B\u043E\u043A\u0430\u043B\u044C\u043D\u0430\u044F \u0441\u043B\u0443\u0436\u0431\u0430 pleed\u2026",
+    recorder_error_launch_failed: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C pleed \u0438\u043B\u0438 \u043F\u043E\u0434\u043A\u043B\u044E\u0447\u0438\u0442\u044C\u0441\u044F \u043A \u043D\u0435\u043C\u0443. \u041F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u0437\u0430\u043F\u0443\u0441\u043A \u0438\u0437 Chrome \u0438\u043B\u0438 \u0437\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u0435 pleed \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
+    recorder_error_call_changed: "\u0410\u043A\u0442\u0438\u0432\u043D\u044B\u0439 \u0441\u043E\u0437\u0432\u043E\u043D \u0441\u043C\u0435\u043D\u0438\u043B\u0441\u044F. \u041E\u0442\u043A\u0440\u043E\u0439\u0442\u0435 \u043D\u0443\u0436\u043D\u0443\u044E \u0432\u0441\u0442\u0440\u0435\u0447\u0443 \u0438 \u043F\u043E\u0432\u0442\u043E\u0440\u0438\u0442\u0435.",
     recorder_confirm: "\u0423\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0438 \u043F\u0440\u0435\u0434\u0443\u043F\u0440\u0435\u0436\u0434\u0435\u043D\u044B. \u041D\u0430\u0447\u0430\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C",
     recorder_joining: "\u0417\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u043F\u0440\u043E\u0442\u043E\u043A\u043E\u043B\u0438\u0441\u0442",
     recorder_waiting: "\u041E\u0436\u0438\u0434\u0430\u0435\u0442 \u0434\u043E\u043F\u0443\u0441\u043A\u0430",
@@ -514,6 +551,7 @@
 
   // src/ui/env.ts
   function chromeEnv() {
+    const nativeLaunch = chrome.runtime.getManifest().permissions?.includes("nativeMessaging") && browserOf(navigator.userAgent).startsWith("chrome/");
     return {
       lang: uiLang(),
       extensionVersion: chrome.runtime.getManifest().version,
@@ -528,6 +566,12 @@
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         return tab?.url;
       },
+      ...nativeLaunch ? {
+        async startLocalDaemon() {
+          const answer = await chrome.runtime.sendNativeMessage("org.pleed.launch", { action: "start" });
+          return typeof answer === "object" && answer !== null && "ok" in answer && answer.ok === true;
+        }
+      } : {},
       requestPermissions: (origins) => chrome.permissions.request({ origins }),
       async sendToTab(tabId, message) {
         try {
@@ -925,6 +969,7 @@
   // src/popup/popup.ts
   var POLL_MS = 2e3;
   var AFTER_COMMAND_MS = 300;
+  var LAUNCH_TIMEOUT_MS = 14e3;
   function formatElapsed(ms) {
     const total = Math.max(0, Math.floor(ms / 1e3));
     const hours = Math.floor(total / 3600);
@@ -946,6 +991,9 @@
     let api = null;
     let selected;
     let selectedRoom = null;
+    let starting = false;
+    let startError = null;
+    let destroyed = false;
     const footerError = h("div", { class: "footer-error", hidden: true, attrs: { role: "alert" } });
     const reasonOf = (error) => error instanceof Error ? error.message : String(error);
     const openSettings = (section) => {
@@ -966,8 +1014,7 @@
       env2.openTab(env2.extensionUrl(`${ONBOARDING_PAGE}${hash}`));
       env2.closeWindow();
     };
-    async function pageStatus() {
-      const tabId = await env2.activeTabId();
+    async function pageStatus(tabId) {
       if (tabId === void 0) return null;
       return await env2.sendToTab(tabId, { kind: "page_status" }) ?? null;
     }
@@ -988,26 +1035,97 @@
         daemon = stateFromHealth(health);
         if (daemon.kind === "ok") {
           if (!client.paired) daemon = { kind: "unpaired" };
-          else config = await client.api.extensionConfig();
+          else config = await refreshConfig(client.api, env2.store);
         }
       } catch (error) {
         daemon = stateFromError(error);
       }
       const ready = daemon.kind === "ok" && config !== null;
-      const [page, background, sessions, tabUrl] = await Promise.all([
+      const [tabId, tabUrl] = await Promise.all([env2.activeTabId(), env2.activeTabUrl().catch(() => void 0)]);
+      const canLaunch = daemon.kind === "unreachable" && client.paired && env2.startLocalDaemon !== void 0 && (await env2.platformInfo().catch(() => null))?.os === "win";
+      const [page, background, sessions, cached] = await Promise.all([
         // The page records whatever the daemon's state: with a token, a running call is shown (and can be
         // stopped) even offline or when the daemon has just refused the token.
-        client.paired ? pageStatus() : null,
+        client.paired ? pageStatus(tabId) : null,
         env2.send({ kind: "get_status" }).catch(() => null),
         ready ? client.api.sessions(5).catch(() => null) : null,
-        env2.activeTabUrl().catch(() => void 0)
+        canLaunch ? loadConfig(env2.store) : null
       ]);
       const missing = background?.missingOrigins ?? [];
       const reload = background?.reloadOrigins ?? [];
       const stale = buildStale(env2.buildId ?? BUILD_ID, config?.bundled_builds);
       const room = telemostRoomUrl(tabUrl);
       const guest = ready && room ? await client.api.guestStatus(room).catch(() => null) : null;
-      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? null, sessions, room, guest };
+      return { daemon, daemonVersion, paired: client.paired, page, lostAudio: background?.lostAudio === true, buildStale: stale, daemonOlder: stale && versionNewer(env2.extensionVersion, daemonVersion), missing, reload, tabPlatform: platformOfUrl(tabUrl), tabUrlHidden: tabUrl === void 0, platforms: config?.platforms ?? cached?.platforms ?? null, sessions, room, guest, tabId, tabUrl, canLaunch };
+    }
+    function canRecord(page) {
+      return page?.state === "idle" || page?.state === "consent" || page?.state === "buffering";
+    }
+    function canUseChooser(v) {
+      const entry = v.platforms?.telemost;
+      return !!(v.room && entry?.choose_recorder && entry.enabled && v.page?.state !== "disabled" && v.page?.state !== "excluded");
+    }
+    async function startOffline(v, action) {
+      if (starting || !v.canLaunch || v.tabId === void 0 || !v.tabUrl) return;
+      const tabId = v.tabId;
+      const unchanged = async () => {
+        const [currentId, url] = await Promise.all([env2.activeTabId(), env2.activeTabUrl()]);
+        if (destroyed || currentId !== tabId || url !== v.tabUrl) throw new Error("call_changed");
+      };
+      starting = true;
+      startError = null;
+      if (view) render(view);
+      let timer;
+      try {
+        const prepare = async () => {
+          await unchanged();
+          const session = action === "guest" ? null : (await env2.sendToTab(tabId, { kind: "page_session" }))?.session;
+          if (action !== "guest" && !session) throw new Error("call_changed");
+          const client = await daemonClient(env2);
+          if (!client.paired || destroyed || !await env2.startLocalDaemon?.()) throw new Error("launch_failed");
+          const health = await client.api.health();
+          if (!health.ok || health.version !== env2.extensionVersion || stateFromHealth(health).kind !== "ok") {
+            throw new Error("launch_failed");
+          }
+          const config = await refreshConfig(client.api, env2.store);
+          if (buildStale(env2.buildId ?? BUILD_ID, config.bundled_builds)) throw new Error("launch_failed");
+          const page = await pageStatus(tabId);
+          await unchanged();
+          const platform = action === "record_start" ? page?.platform : "telemost";
+          const settings = platform ? config.platforms[platform] : void 0;
+          if (!settings?.enabled || page?.state === "disabled" || page?.state === "excluded") {
+            throw new Error("unavailable");
+          }
+          if (action === "guest" && (!settings.choose_recorder || !settings.guest_available)) throw new Error("unavailable");
+          if (action === "record_personal" && (!settings.choose_recorder || page?.state !== "choose")) throw new Error("unavailable");
+          if (action === "record_start" && (settings.choose_recorder || !canRecord(page))) throw new Error("unavailable");
+          return { api: client.api, session };
+        };
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("launch_failed")), LAUNCH_TIMEOUT_MS);
+        });
+        const prepared = await Promise.race([prepare(), timeout]);
+        if (destroyed) return;
+        if (action === "guest") {
+          await prepared.api.guestCommand(v.room, true);
+        } else {
+          const reply = await env2.sendToTab(
+            tabId,
+            { kind: action, expectedSession: prepared.session }
+          );
+          if (!reply?.ok) throw new Error(reply?.error ?? "call_changed");
+        }
+      } catch (error) {
+        const reason = reasonOf(error);
+        startError = /^[a-z_]+$/.test(reason) ? reason : "launch_failed";
+      } finally {
+        clearTimeout(timer);
+        if (view && !destroyed) {
+          await refresh();
+        }
+        starting = false;
+        if (view && !destroyed) render(view);
+      }
     }
     async function refresh() {
       if (inFlight) return inFlight;
@@ -1052,13 +1170,14 @@
         ...rest
       );
     }
-    function bigButton(kind, disabled) {
+    function bigButton(kind, disabled, offline) {
       const label = kind === "record" ? tr("record_button") : tr("stop_button");
       const glyph = kind === "record" ? h("span", { class: "rec-glyph", attrs: { "aria-hidden": "true" } }) : h("span", { class: "stop-glyph", attrs: { "aria-hidden": "true" } });
-      const button = h("button", { type: "button", class: `btn btn-xl ${kind === "record" ? "btn-record" : "btn-stop"}`, disabled }, glyph, label);
+      const button = h("button", { type: "button", class: `btn btn-xl ${kind === "record" ? "btn-record" : "btn-stop"}`, disabled: disabled || starting }, glyph, label);
       button.addEventListener("click", () => {
         button.disabled = true;
-        void command({ kind: kind === "record" ? "record_start" : "record_stop" });
+        if (offline) void startOffline(offline, "record_start");
+        else void command({ kind: kind === "record" ? "record_start" : "record_stop" });
       });
       return button;
     }
@@ -1086,6 +1205,16 @@
             )
           ];
         case "unreachable":
+          if (v.canLaunch && v.tabId !== void 0 && v.tabUrl) {
+            const offline = heroShell(
+              "off",
+              icon2("alert"),
+              [tr("hero_offline")],
+              tr("sub_offline"),
+              canUseChooser(v) ? null : canRecord(page) ? bigButton("record", false, v) : null
+            );
+            return [offline, ...canUseChooser(v) ? [choiceHero(v, v.room)] : [], offlineFix()];
+          }
           return [heroShell("off", icon2("alert"), [tr("hero_offline")], tr("sub_offline")), offlineFix()];
         case "ok":
           break;
@@ -1098,7 +1227,7 @@
         }
       }
       const guestActive = v.guest && v.guest.state !== "stopped" && v.guest.state !== "failed";
-      if (v.room && (guestActive || v.platforms?.telemost?.choose_recorder && v.platforms.telemost.enabled && page?.state !== "disabled" && page?.state !== "excluded")) {
+      if (v.room && (guestActive || canUseChooser(v))) {
         return [choiceHero(v, v.room)];
       }
       return [pageHero(page, v)];
@@ -1119,13 +1248,14 @@
         h("option", { value: "personal" }, tr("recorder_personal"))
       );
       selector.value = selected ?? (entry?.guest_available ? "guest" : "personal");
+      selector.disabled = starting;
       const button = h("button", { type: "button", class: `btn btn-xl ${active ? "btn-stop" : "btn-record"}` });
       const hint = h("p", { class: "empty-line" });
       function update() {
         const personal = selector.value === "personal";
         hint.textContent = personal ? tr("recorder_notice") : entry?.guest_name ?? "";
         button.textContent = personal ? tr("recorder_confirm") : tr("recorder_invite");
-        button.disabled = personal ? v.page?.state !== "choose" : !entry?.guest_available;
+        button.disabled = starting || (personal ? v.page?.state !== "choose" : !entry?.guest_available);
       }
       selector.addEventListener("change", () => {
         selected = selector.value === "guest" ? "guest" : "personal";
@@ -1140,6 +1270,10 @@
       button.addEventListener("click", () => {
         button.disabled = true;
         error.hidden = true;
+        if (v.canLaunch) {
+          void startOffline(v, selector.value === "guest" ? "guest" : "record_personal");
+          return;
+        }
         void (async () => {
           if (active || selector.value === "guest") {
             await api?.guestCommand(room, !active);
@@ -1330,7 +1464,10 @@
         { id: "top", key: env2.extensionVersion, build: () => [topBar()] },
         { id: "perms", key: v.missing, build: () => [v.missing.length > 0 ? permissionsCard(v.missing) : null] },
         { id: "reload", key: v.reload, build: () => [v.reload.length > 0 ? reloadHint() : null] },
-        { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost], build: () => hero(v) },
+        { id: "hero", key: [v.daemon, v.daemonVersion, v.paired, v.page, v.missing, v.tabPlatform, v.tabUrlHidden, v.room, v.guest, v.platforms?.telemost, v.tabId, v.tabUrl, v.canLaunch, starting], build: () => hero(v) },
+        { id: "start", key: [starting, startError], build: () => [
+          starting ? h("div", { class: "note", attrs: { role: "status" } }, tr("recorder_launching")) : startError ? h("div", { class: "note bad", attrs: { role: "alert" } }, recorderErrorText(lang, startError)) : null
+        ] },
         { id: "notice", key: v.page?.notice ?? null, build: () => [noticeLine(v.page?.notice)] },
         { id: "build", key: [v.buildStale, v.daemonOlder, v.daemonVersion], build: () => [v.buildStale ? h("div", { class: "note warn build-stale", attrs: { role: "status" } }, icon2("alert"), h("div", {}, v.daemonOlder ? tr("note_daemon_older", { daemon: v.daemonVersion ?? "?", extension: env2.extensionVersion }) : tr("note_build_stale"))) : null] },
         { id: "lost", key: v.lostAudio, build: () => [v.lostAudio ? h("div", { class: "note warn" }, icon2("alert"), h("div", {}, tr("note_lost_audio"))) : null] },
@@ -1369,6 +1506,7 @@
     return {
       refresh,
       destroy() {
+        destroyed = true;
         clearInterval(poll);
         clearInterval(tick);
       }

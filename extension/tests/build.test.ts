@@ -59,7 +59,8 @@ describe.each(["chrome", "firefox"])("%s build", (target) => {
   it("has the shared parts: hosts, permissions, page.js in MAIN and relay.js isolated", () => {
     const m = manifest(target);
     expect(m.manifest_version).toBe(3);
-    expect(m.permissions).toEqual(["storage", "alarms", "unlimitedStorage"]); // unlimitedStorage: a 500 MB outbox
+    const shared = ["storage", "alarms", "unlimitedStorage"]; // unlimitedStorage: a 500 MB outbox
+    expect(m.permissions).toEqual(target === "chrome" ? [...shared, "nativeMessaging"] : shared);
     expect(m.host_permissions).toEqual([
       "http://127.0.0.1:47811/*",
       "https://meet.google.com/*",

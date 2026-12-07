@@ -124,16 +124,11 @@ class TaskSchedulerManager:
             argv += ["--home", home]
         return argv
 
-    def render(self, exe: list[str]) -> str:
+    def render(self, exe: list[str], *, on_demand: bool = False) -> str:
         argv = self.command(exe)
         user = _current_user()
         start = self._now().replace(microsecond=0).isoformat()  # local time, as the task's own clock
-        return f"""<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo>
-    <Description>pleed: receives call recordings from the browser and writes transcripts.</Description>
-  </RegistrationInfo>
-  <Triggers>
+        triggers = "" if on_demand else f"""  <Triggers>
     <LogonTrigger>
       <Enabled>true</Enabled>
       <UserId>{escape(user)}</UserId>
@@ -151,7 +146,14 @@ class TaskSchedulerManager:
       </Repetition>
     </TimeTrigger>
   </Triggers>
-  <Principals>
+"""
+        available = "false" if on_demand else "true"
+        return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>pleed: receives call recordings from the browser and writes transcripts.</Description>
+  </RegistrationInfo>
+{triggers}  <Principals>
     <Principal id="Author">
       <UserId>{escape(user)}</UserId>
       <LogonType>InteractiveToken</LogonType>
@@ -163,7 +165,7 @@ class TaskSchedulerManager:
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>true</StartWhenAvailable>
+    <StartWhenAvailable>{available}</StartWhenAvailable>
     <IdleSettings>
       <StopOnIdleEnd>false</StopOnIdleEnd>
       <RestartOnIdle>false</RestartOnIdle>
@@ -183,9 +185,13 @@ class TaskSchedulerManager:
 </Task>
 """
 
-    def install(self, exe: list[str]) -> None:
+    def install(self, exe: list[str], *, on_demand: bool | None = None) -> None:
+        if on_demand is None:
+            from pleed.native_host import configured
+
+            on_demand = configured()
         self.log_path().parent.mkdir(parents=True, exist_ok=True)
-        xml = self.render(exe)
+        xml = self.render(exe, on_demand=on_demand)
         self._stop()  # replace a running older copy: its files may be the ones being replaced
         fd, tmp = tempfile.mkstemp(dir=paths.data_dir(), prefix=".pleed-task-", suffix=".xml")
         try:
@@ -194,7 +200,14 @@ class TaskSchedulerManager:
             self._schtasks("create", "/Create", "/TN", TASK_NAME, "/XML", tmp, "/F")
         finally:
             Path(tmp).unlink(missing_ok=True)
-        self._schtasks("run", "/Run", "/TN", TASK_NAME)
+        if not on_demand:
+            self._schtasks("run", "/Run", "/TN", TASK_NAME)
+
+    def start_on_demand(self) -> None:
+        schtasks = Path(os.environ["SYSTEMROOT"]) / "System32" / "schtasks.exe"
+        result = self._call("run", [str(schtasks), "/Run", "/TN", TASK_NAME], timeout=3)
+        if result.returncode != 0:
+            raise ServiceError("could not start the Pleed task")
 
     def uninstall(self) -> None:
         if not self._exists():
@@ -261,7 +274,7 @@ class TaskSchedulerManager:
         if result.returncode != 0:
             raise ServiceError(f"schtasks {args[0].lstrip('/').lower()} failed: {_message(result)}")
 
-    def _call(self, verb: str, argv: list[str]) -> subprocess.CompletedProcess:
+    def _call(self, verb: str, argv: list[str], *, timeout: float = 60) -> subprocess.CompletedProcess:
         try:
             return self._run(
                 argv,
@@ -269,7 +282,7 @@ class TaskSchedulerManager:
                 capture_output=True,
                 text=True,
                 errors="replace",
-                timeout=60,
+                timeout=timeout,
                 stdin=subprocess.DEVNULL,
                 **no_window(),
             )
