@@ -32,11 +32,16 @@ import {
 } from "./goloom";
 
 export const MIC_POLL_MS = 1000;
-/** Probe only during a permitted recording, and only when there is a second receiving track. */
+/** Levels are probed only during a permitted recording. */
 export const MIX_POLL_MS = 250;
 const QUIET_RMS = 0.0005;
 const AUDIBLE_RMS = 0.003;
 const SWITCH_CONFIRMATIONS = 2;
+/** An extra receiver may carry shared-screen audio, and the server VAD stays on for ~1.5 s after a
+ *  phrase: the mix must be quiet for longer than that before an extra receiver may take over. */
+export const EXTRA_QUIET_MS = 2000;
+/** The server reports remote speech and the selected mix stays silent this long: leave a trace. */
+export const MIX_SILENT_MS = 3000;
 const PROBE_RETRY_MS = 5000;
 /** The mix is gone and no peer connection is (being) connected for this long: the call is over. */
 export const NO_MEDIA_MS = 5000;
@@ -136,7 +141,9 @@ class TelemostSession {
   private recording = false;
   private mixTimer: ReturnType<typeof setInterval> | null = null;
   private levels: MixLevels | null = null;
-  private pendingSwitch: { candidate: RemoteAudio; confirmations: number } | null = null;
+  private pendingSwitch: { candidate: RemoteAudio; confirmations: number; since: number } | null = null;
+  /** Since when remote speech has been reported over a silent mix, and whether that was noted. */
+  private silent: { since: number; noted: boolean } | null = null;
   private probeRetryAt = 0;
   private readonly extraSeen = new Set<string>();
   private backlog: { t: number; kind: string; data: unknown }[] = [];
@@ -317,6 +324,7 @@ class TelemostSession {
   recordingStateChanged(recording: boolean): void {
     this.recording = recording;
     this.pendingSwitch = null;
+    this.silent = null;
     if (recording) {
       this.probeRetryAt = 0;
       this.mixTimer ??= setInterval(() => this.guard("mix poll", () => this.pollMix()), MIX_POLL_MS);
@@ -365,7 +373,8 @@ class TelemostSession {
   }
 
   /** One audible lane at a time: an alternative must be receiving and demonstrably louder than
-   *  a quiet incumbent. Keep the incumbent through ordinary pauses and whenever both have signal.
+   *  a quiet incumbent. Keep the incumbent through ordinary pauses and whenever both have signal,
+   *  except that a regular mix with sound always wins over an extra receiver.
    *  The measurements are private, instantaneous, and only made while recording is permitted. */
   private pollMix(): void {
     if (!this.active || !this.mix) return;
@@ -375,9 +384,10 @@ class TelemostSession {
     const mixConnections = new Set(candidates.filter((candidate) => !extra(candidate)).map((candidate) => candidate.pc));
     const options = candidates.filter((candidate) => available(candidate) &&
       (!extra(candidate) || candidate.pc === current.pc || mixConnections.has(candidate.pc)));
-    if (!this.recording || this.ctx.now() < this.probeRetryAt || !options.some((candidate) => candidate !== current)) {
+    if (!this.recording || this.ctx.now() < this.probeRetryAt) {
       this.closeLevels();
       this.pendingSwitch = null;
+      this.silent = null;
       return;
     }
     let levels: ReadonlyMap<MediaStreamTrack, number>;
@@ -395,25 +405,46 @@ class TelemostSession {
     const remoteSpeaking = this.speaking.some((id) => id !== this.self?.id);
     const audible = options.filter((candidate) => candidate !== current && receiving(candidate) && (!extra(candidate) || remoteSpeaking) &&
       (levels.get(candidate.track) ?? 0) >= AUDIBLE_RMS);
+    this.noteSilentMix(current, currentQuiet && remoteSpeaking, options.length, audible.length);
+    const regular = extra(current) ? preferred(audible.filter((candidate) => !extra(candidate))) : undefined;
+    if (regular) {
+      this.replaceMix(regular, "mix_returned");
+      return;
+    }
     const next = currentQuiet ? preferred(audible) : undefined;
     if (!next) {
       this.pendingSwitch = null;
       return;
     }
-    this.pendingSwitch = {
-      candidate: next,
-      confirmations: this.pendingSwitch?.candidate === next ? this.pendingSwitch.confirmations + 1 : 1,
-    };
-    if (this.pendingSwitch.confirmations >= SWITCH_CONFIRMATIONS) this.replaceMix(next, "quiet_mix");
+    if (this.pendingSwitch?.candidate !== next) this.pendingSwitch = { candidate: next, confirmations: 0, since: this.ctx.now() };
+    const pending = this.pendingSwitch;
+    pending.confirmations++;
+    // Time, not a number of polls: a background tab runs its timers less often.
+    const quietLongEnough = !extra(next) || this.ctx.now() - pending.since >= EXTRA_QUIET_MS;
+    if (pending.confirmations >= SWITCH_CONFIRMATIONS && quietLongEnough) this.replaceMix(next, "quiet_mix");
   }
 
-  private replaceMix(candidate: RemoteAudio, reason: "receiver_unavailable" | "quiet_mix"): void {
+  /** Raw `telemost.mix_silent`, once per episode: the server says someone else is speaking, but the
+   *  selected mix has no sound. Also when there is no receiver to switch to. Technical values only. */
+  private noteSilentMix(current: RemoteAudio, silent: boolean, receivers: number, audible: number): void {
+    if (!silent || !this.self) {
+      this.silent = null;
+      return;
+    }
+    this.silent ??= { since: this.ctx.now(), noted: false };
+    if (this.silent.noted || this.ctx.now() - this.silent.since < MIX_SILENT_MS) return;
+    this.silent.noted = true;
+    this.raw("telemost.mix_silent", { mid: audioMid(current), receiving: receiving(current), receivers, audible });
+  }
+
+  private replaceMix(candidate: RemoteAudio, reason: "receiver_unavailable" | "quiet_mix" | "mix_returned"): void {
     const old = this.mix;
     if (old) this.ctx.stopTrack(old.stream);
     // stream_removed already closes the old lane at its actual boundary. A synthetic empty VAD
     // event here would additionally remove the platform's off lag from real speech on that lane.
     this.told = [];
     this.pendingSwitch = null;
+    this.silent = null;
     this.startMix(candidate);
     this.publishActivity();
     if (old && this.recording) {

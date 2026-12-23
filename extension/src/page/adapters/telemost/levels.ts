@@ -17,7 +17,11 @@ interface Probe {
 
 export function createMixLevels(win: LevelWindow): MixLevels {
   const context = new win.AudioContext();
-  void context.resume().catch(() => undefined);
+  // The browser may keep the context suspended until the user acts on the page: ask again on every sample.
+  const resume = () => {
+    if (context.state === "suspended") void context.resume().catch(() => undefined);
+  };
+  resume();
   const probes = new Map<MediaStreamTrack, Probe>();
   const unavailable = new Set<MediaStreamTrack>();
   const samples = new Float32Array(FFT_SIZE);
@@ -60,6 +64,7 @@ export function createMixLevels(win: LevelWindow): MixLevels {
 
   return {
     sample(tracks) {
+      resume();
       const live = new Set(tracks);
       for (const [track, probe] of probes) if (!live.has(track)) remove(track, probe);
       for (const track of unavailable) if (!live.has(track)) unavailable.delete(track);

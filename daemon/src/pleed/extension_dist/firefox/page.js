@@ -955,7 +955,10 @@
   var FFT_SIZE = 8192;
   function createMixLevels(win) {
     const context = new win.AudioContext();
-    void context.resume().catch(() => void 0);
+    const resume = () => {
+      if (context.state === "suspended") void context.resume().catch(() => void 0);
+    };
+    resume();
     const probes = /* @__PURE__ */ new Map();
     const unavailable = /* @__PURE__ */ new Set();
     const samples = new Float32Array(FFT_SIZE);
@@ -993,6 +996,7 @@
     };
     return {
       sample(tracks) {
+        resume();
         const live = new Set(tracks);
         for (const [track, probe] of probes) if (!live.has(track)) remove(track, probe);
         for (const track of unavailable) if (!live.has(track)) unavailable.delete(track);
@@ -1108,6 +1112,8 @@
   var QUIET_RMS = 5e-4;
   var AUDIBLE_RMS = 3e-3;
   var SWITCH_CONFIRMATIONS = 2;
+  var EXTRA_QUIET_MS = 2e3;
+  var MIX_SILENT_MS = 3e3;
   var PROBE_RETRY_MS = 5e3;
   var NO_MEDIA_MS2 = 5e3;
   var END_WAIT_MS2 = 5e3;
@@ -1179,6 +1185,8 @@
     mixTimer = null;
     levels = null;
     pendingSwitch = null;
+    /** Since when remote speech has been reported over a silent mix, and whether that was noted. */
+    silent = null;
     probeRetryAt = 0;
     extraSeen = /* @__PURE__ */ new Set();
     backlog = [];
@@ -1333,6 +1341,7 @@
     recordingStateChanged(recording) {
       this.recording = recording;
       this.pendingSwitch = null;
+      this.silent = null;
       if (recording) {
         this.probeRetryAt = 0;
         this.mixTimer ??= setInterval(() => this.guard("mix poll", () => this.pollMix()), MIX_POLL_MS);
@@ -1374,7 +1383,8 @@
       if (standby) this.replaceMix(standby, "receiver_unavailable");
     }
     /** One audible lane at a time: an alternative must be receiving and demonstrably louder than
-     *  a quiet incumbent. Keep the incumbent through ordinary pauses and whenever both have signal.
+     *  a quiet incumbent. Keep the incumbent through ordinary pauses and whenever both have signal,
+     *  except that a regular mix with sound always wins over an extra receiver.
      *  The measurements are private, instantaneous, and only made while recording is permitted. */
     pollMix() {
       if (!this.active || !this.mix) return;
@@ -1383,9 +1393,10 @@
       const candidates = [...this.candidates.values()];
       const mixConnections = new Set(candidates.filter((candidate) => !extra(candidate)).map((candidate) => candidate.pc));
       const options = candidates.filter((candidate) => available(candidate) && (!extra(candidate) || candidate.pc === current.pc || mixConnections.has(candidate.pc)));
-      if (!this.recording || this.ctx.now() < this.probeRetryAt || !options.some((candidate) => candidate !== current)) {
+      if (!this.recording || this.ctx.now() < this.probeRetryAt) {
         this.closeLevels();
         this.pendingSwitch = null;
+        this.silent = null;
         return;
       }
       let levels;
@@ -1402,22 +1413,41 @@
       const currentQuiet = !receiving(current) || ownLevel !== void 0 && ownLevel <= QUIET_RMS;
       const remoteSpeaking = this.speaking.some((id) => id !== this.self?.id);
       const audible = options.filter((candidate) => candidate !== current && receiving(candidate) && (!extra(candidate) || remoteSpeaking) && (levels.get(candidate.track) ?? 0) >= AUDIBLE_RMS);
+      this.noteSilentMix(current, currentQuiet && remoteSpeaking, options.length, audible.length);
+      const regular = extra(current) ? preferred(audible.filter((candidate) => !extra(candidate))) : void 0;
+      if (regular) {
+        this.replaceMix(regular, "mix_returned");
+        return;
+      }
       const next = currentQuiet ? preferred(audible) : void 0;
       if (!next) {
         this.pendingSwitch = null;
         return;
       }
-      this.pendingSwitch = {
-        candidate: next,
-        confirmations: this.pendingSwitch?.candidate === next ? this.pendingSwitch.confirmations + 1 : 1
-      };
-      if (this.pendingSwitch.confirmations >= SWITCH_CONFIRMATIONS) this.replaceMix(next, "quiet_mix");
+      if (this.pendingSwitch?.candidate !== next) this.pendingSwitch = { candidate: next, confirmations: 0, since: this.ctx.now() };
+      const pending = this.pendingSwitch;
+      pending.confirmations++;
+      const quietLongEnough = !extra(next) || this.ctx.now() - pending.since >= EXTRA_QUIET_MS;
+      if (pending.confirmations >= SWITCH_CONFIRMATIONS && quietLongEnough) this.replaceMix(next, "quiet_mix");
+    }
+    /** Raw `telemost.mix_silent`, once per episode: the server says someone else is speaking, but the
+     *  selected mix has no sound. Also when there is no receiver to switch to. Technical values only. */
+    noteSilentMix(current, silent, receivers, audible) {
+      if (!silent || !this.self) {
+        this.silent = null;
+        return;
+      }
+      this.silent ??= { since: this.ctx.now(), noted: false };
+      if (this.silent.noted || this.ctx.now() - this.silent.since < MIX_SILENT_MS) return;
+      this.silent.noted = true;
+      this.raw("telemost.mix_silent", { mid: audioMid(current), receiving: receiving(current), receivers, audible });
     }
     replaceMix(candidate, reason) {
       const old = this.mix;
       if (old) this.ctx.stopTrack(old.stream);
       this.told = [];
       this.pendingSwitch = null;
+      this.silent = null;
       this.startMix(candidate);
       this.publishActivity();
       if (old && this.recording) {

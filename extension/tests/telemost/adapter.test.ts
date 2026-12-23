@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MIX_POLL_MS, NO_MEDIA_MS, createTelemostAdapter, type TelemostEnv, type TelemostWindow } from "../../src/page/adapters/telemost";
+import { EXTRA_QUIET_MS, MIX_POLL_MS, MIX_SILENT_MS, NO_MEDIA_MS, createTelemostAdapter, type TelemostEnv, type TelemostWindow } from "../../src/page/adapters/telemost";
 import { TELEMOST_MIX } from "../../src/page/adapters/telemost/goloom";
 import type { AdapterContext } from "../../src/page/adapters/types";
 import { Core } from "../../src/page/core";
@@ -191,7 +191,9 @@ describe("telemost adapter: a live mix can move between receivers", () => {
     };
     const speak = (...ids: string[]) => socket.deliver(text(slotsFrame(ids)));
     const confirm = () => r.advance(2 * MIX_POLL_MS);
-    return { ...r, a, b, socket, levels, signal, speak, confirm, sample, close, probe };
+    /** Long enough for an extra receiver to take over. */
+    const outlast = () => r.advance(EXTRA_QUIET_MS + 2 * MIX_POLL_MS);
+    return { ...r, a, b, pc, socket, levels, signal, speak, confirm, outlast, sample, close, probe };
   }
 
   it("probes only after the core allows capture, follows the new audible receiver without a track event, and transfers activity", async () => {
@@ -202,7 +204,7 @@ describe("telemost adapter: a live mix can move between receivers", () => {
     expect(r.probe).not.toHaveBeenCalled();
     expect(r.records().map(c => c.stream)).toEqual(["mix"]);
     r.adapter.recordingStateChanged?.(true);
-    await r.advance(MIX_POLL_MS);
+    await r.advance(EXTRA_QUIET_MS);
     expect(r.records()).toHaveLength(1);
     await r.advance(MIX_POLL_MS);
     expect(r.records().map(c => [c.stream, c.track])).toEqual([["mix", r.a.track], ["mix2", r.b.track]]);
@@ -227,17 +229,16 @@ describe("telemost adapter: a live mix can move between receivers", () => {
     r.speak("p-anna", "p-boris");
     r.adapter.recordingStateChanged?.(true);
     for (const [first, second] of [[0.08, 0.09], [0, 0], [0.09, 0], [0.08, 0.09]]) {
-      r.signal(first!, second!); await r.confirm();
+      r.signal(first!, second!); await r.outlast();
       expect(r.records()).toHaveLength(1);
     }
-    r.signal(0, 0.09); await r.confirm();
+    r.signal(0, 0.09); await r.outlast();
     expect(r.records().at(-1)?.track).toBe(r.b.track);
-    r.signal(0.09, 0.08); await r.confirm();
-    expect(r.records()).toHaveLength(2); // keep the already audible alternate, never combine two tracks
-    r.signal(0, 0); await r.confirm();
+    r.signal(0, 0); await r.outlast();
     expect(r.records()).toHaveLength(2);
-    r.signal(0.1, 0); await r.confirm();
-    r.signal(0, 0.1); await r.confirm();
+    r.signal(0.09, 0.08); await r.advance(MIX_POLL_MS);
+    expect(r.records()).toHaveLength(3); // the regular mix wins at once, never two tracks combined
+    r.signal(0, 0.1); await r.outlast();
     expect(r.records().map(c => [c.stream, c.track])).toEqual([
       ["mix", r.a.track], ["mix2", r.b.track], ["mix3", r.a.track], ["mix4", r.b.track],
     ]);
@@ -253,7 +254,7 @@ describe("telemost adapter: a live mix can move between receivers", () => {
     expect(r.records()).toHaveLength(1);
     r.a.transceiver.currentDirection = "inactive";
     r.speak("p-boris");
-    await r.confirm();
+    await r.outlast();
     expect(r.records().at(-1)?.track).toBe(r.b.track);
     r.a.transceiver.currentDirection = "recvonly";
     r.signal(0.1, 0);
@@ -278,7 +279,8 @@ describe("telemost adapter: a live mix can move between receivers", () => {
     await r.confirm();
     expect(r.records().at(-1)?.track).toBe(fresh.track);
     expect(r.records()).toHaveLength(2);
-    expect(r.probe).toHaveBeenCalledTimes(1);
+    expect(r.probe).toHaveBeenCalledTimes(2); // one per call: a single receiver is measured too
+    expect(r.sample.mock.lastCall?.[0]).toEqual([fresh.track]);
   });
 
   it("releases probes on stop and starts a fresh monitor for a subsequent call", async () => {
@@ -299,9 +301,67 @@ describe("telemost adapter: a live mix can move between receivers", () => {
     expect(r.probe).toHaveBeenCalledTimes(1);
     socket.deliver(text(slotsFrame(["p-boris"])));
     r.adapter.recordingStateChanged?.(true);
-    await r.confirm();
+    await r.outlast();
     expect(r.probe).toHaveBeenCalledTimes(2);
     expect(r.records().at(-1)?.track).toBe(b.track);
+  });
+});
+
+describe("telemost adapter: an extra receiver with shared-screen audio, and a silent mix", () => {
+  function shareRig() {
+    const levels = new Map<unknown, number>();
+    const r = rig(undefined, () => ({ sample: (tracks) => new Map(tracks.map((t) => [t, levels.get(t) ?? 0])), close: () => undefined }));
+    const socket = r.joined();
+    const pc = r.newPC();
+    const speak = (...ids: string[]) => socket.deliver(text(slotsFrame(ids)));
+    const silent = () => r.ofType("raw").filter((e) => e.kind === "telemost.mix_silent").map((e) => e.data);
+    const mix = pc.addRemoteTrack("a1", "audio_AA");
+    r.adapter.recordingStateChanged?.(true);
+    return { ...r, levels, pc, speak, silent, mix };
+  }
+
+  it("does not follow the share within the VAD hangover of the last phrase, and keeps speech over it", async () => {
+    const r = shareRig();
+    const share = r.pc.addRemoteTrack("b1", "audio_AB");
+    r.levels.set(share.track, 0.1);
+    for (let phrase = 0; phrase < 3; phrase++) {
+      r.levels.set(r.mix.track, 0.1); r.speak("p-boris");
+      await r.advance(1000);
+      r.levels.set(r.mix.track, 0);
+      await r.advance(1500); // the server still marks the speaker
+      r.speak();
+      await r.advance(EXTRA_QUIET_MS);
+    }
+    expect(r.records().map((c) => c.stream)).toEqual(["mix"]);
+    expect(r.silent()).toEqual([]);
+  });
+
+  it("measures the quiet time by the clock and starts over when the mix sounds in between", async () => {
+    const r = shareRig();
+    const other = r.pc.addRemoteTrack("b1", "audio_AB");
+    r.levels.set(other.track, 0.1); r.speak("p-boris");
+    await r.advance(EXTRA_QUIET_MS - MIX_POLL_MS);
+    r.levels.set(r.mix.track, 0.1); await r.advance(MIX_POLL_MS);
+    r.levels.set(r.mix.track, 0); await r.advance(EXTRA_QUIET_MS);
+    expect(r.records()).toHaveLength(1);
+    await r.advance(MIX_POLL_MS);
+    expect(r.records()).toHaveLength(2);
+  });
+
+  it("notes remote speech over a silent mix once per episode, even without another receiver, never for your own voice", async () => {
+    const r = shareRig();
+    r.speak(SELF);
+    await r.advance(2 * MIX_SILENT_MS);
+    expect(r.silent()).toEqual([]);
+    r.speak("p-boris");
+    await r.advance(MIX_SILENT_MS);
+    expect(r.silent()).toEqual([]);
+    await r.advance(3 * MIX_SILENT_MS);
+    const note = { mid: "audio_AA", receiving: true, receivers: 1, audible: 0 };
+    expect(r.silent()).toEqual([note]);
+    r.levels.set(r.mix.track, 0.1); await r.advance(MIX_POLL_MS);
+    r.levels.set(r.mix.track, 0); await r.advance(MIX_SILENT_MS + MIX_POLL_MS);
+    expect(r.silent()).toEqual([note, note]);
   });
 });
 

@@ -17,6 +17,7 @@ window.addEventListener("message", ({ data }) => {
 window.syntheticMix = async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const socket = new WebSocket("wss://goloom.strm.yandex.net/ws");
+  socket.send(JSON.stringify({ hello: { participantId: "me", participantMeta: { name: "Synthetic Me" } } }));
   socket.message({ updateDescription: { description: [
     { id: "alice", meta: { name: "Synthetic A" } }, { id: "bob", meta: { name: "Synthetic B" } },
   ] } });
@@ -77,22 +78,32 @@ window.syntheticMix = async () => {
   const command = (cmd, extra = {}) => window.postMessage({ __ct: "pleed/1", from: "relay", cmd, session, ...extra }, "*");
   command("allow", { allow: true });
   const phases = [];
-  async function phase(name, configure, expected, direct) {
-    const start = Date.now(); await configure(); await sleep(2900);
-    phases.push({ name, start, end: Date.now() + 300, expected, direct, levels: observers.map(o => o.level()) });
+  // `settle`: how long the change may take. A move to the extra receiver waits out the VAD hangover (2 s).
+  const TO_EXTRA = 3400;
+  async function phase(name, configure, expected, direct, settle = 1400) {
+    const start = Date.now(); await configure(); await sleep(settle + 1500);
+    phases.push({ name, start, settle, end: Date.now() + 300, expected, direct, levels: observers.map(o => o.level()) });
     await sleep(300);
   }
   await phase("primary", () => {}, [1, 0], [1, 0]);
   await phase("overlap", () => { a.levels(.13, .13); activity("alice", "bob"); }, [1, 1], [1, 0]);
-  await phase("handover", () => { a.levels(0, 0); b.levels(0, .2); activity("bob"); }, [0, 1], [0, 1]);
+  await phase("handover", () => { a.levels(0, 0); b.levels(0, .2); activity("bob"); }, [0, 1], [0, 1], TO_EXTRA);
   await phase("pause", () => { b.levels(0, 0); activity(); }, [0, 0], [0, 0]);
   await phase("return", () => { a.levels(.2, 0); activity("alice"); }, [1, 0], [1, 0]);
   await phase("duplicate", () => { b.levels(.2, 0); }, [1, 0], [1, 1]);
   await phase("independent", () => { b.levels(0, .2); activity("alice", "bob"); }, [1, 0], [1, 1]);
-  await phase("direction-off", async () => { a.levels(0, 0); activity("bob"); primary.direction = "inactive"; await negotiate(); }, [0, 1], [0, 1]);
+  await phase("direction-off", async () => { a.levels(0, 0); activity("bob"); primary.direction = "inactive"; await negotiate(); }, [0, 1], [0, 1], TO_EXTRA);
   await phase("direction-return", async () => { primary.direction = "sendonly"; await negotiate(); a.levels(.2, 0); b.levels(0, 0); activity("alice"); }, [1, 0], [1, 0]);
-  await phase("disabled", () => { observers[0].track.enabled = false; a.levels(0, 0); b.levels(0, .2); activity("bob"); }, [0, 1], [0, 1]);
-  await phase("enabled", () => { observers[0].track.enabled = true; a.levels(.2, 0); b.levels(0, 0); activity("alice"); }, [1, 0], [1, 0]);
+  await phase("disabled", () => { observers[0].track.enabled = false; a.levels(0, 0); b.levels(0, .2); activity("bob"); }, [0, 1], [0, 1], TO_EXTRA);
+  await phase("enabled-over-extra", () => { observers[0].track.enabled = true; a.levels(.2, 0); activity("alice"); }, [1, 0], [1, 1]);
+  await phase("enabled", () => { b.levels(0, 0); }, [1, 0], [1, 0]);
+  // The extra receiver as shared-screen audio: it starts inside the VAD hangover of the last phrase and never replaces speech.
+  await phase("share-only", () => { a.levels(0, 0); b.levels(0, .2); setTimeout(() => activity(), 1500); }, [0, 0], [0, 1]);
+  await phase("speech-over-share", () => { a.levels(.2, 0); activity("alice"); }, [1, 0], [1, 1]);
+  if (trace.some(x => x.event?.kind === "telemost.mix_silent")) failures.push("false silent mix event");
+  await phase("silent-mix", () => { a.levels(0, 0); b.levels(0, 0); }, [0, 0], [0, 0], 2400);
+  if (trace.filter(x => x.event?.kind === "telemost.mix_silent").length !== 1) failures.push("silent mix event");
+  activity();
   command("stop");
   for (let i = 0; i < 30 && !trace.some(x => x.type === "stopped"); i++) await sleep(100);
   if (!trace.some(x => x.type === "stopped")) failures.push("stop acknowledgement");
@@ -128,7 +139,7 @@ window.syntheticMix = async () => {
   }
   const results = phases.map(p => {
     const pieces = recordings.flatMap(r => {
-      const first = Math.max(0, Math.round((p.start + 1400 - r.start) * r.rate / 1000));
+      const first = Math.max(0, Math.round((p.start + p.settle - r.start) * r.rate / 1000));
       const last = Math.min(r.samples.length, Math.round((p.end - 250 - r.start) * r.rate / 1000));
       if (last - first < r.rate / 2) return [];
       const data = r.samples.subarray(first, last);
@@ -139,9 +150,9 @@ window.syntheticMix = async () => {
     // Both independent and duplicate inputs must leave the primary tone at its single-source level.
     if (["duplicate", "independent"].includes(p.name) && pieces[0]?.tones[0] > .3) failures.push(p.name + " double audio");
     if (pieces.length === 1) {
-      const expectedSources = ["overlap", "independent"].includes(p.name) ? ["alice", "bob"] :
+      const expectedSources = ["overlap", "independent"].includes(p.name) ? ["alice", "bob"] : p.name === "silent-mix" ? ["alice"] :
         ["alice", "bob"].filter((_, i) => p.expected[i]);
-      const changes = events.filter(e => e.type === "activity" && e.t <= p.start + 2400)
+      const changes = events.filter(e => e.type === "activity" && e.t <= p.start + p.settle + 1000)
         .flatMap(e => e.changes.filter(c => c.stream === pieces[0].stream));
       if (JSON.stringify(changes.at(-1)?.sources ?? []) !== JSON.stringify(expectedSources)) failures.push(p.name + " speaking set");
     }
