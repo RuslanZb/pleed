@@ -23,6 +23,10 @@ CI has six jobs. Four run on every push and pull request and must pass before a 
 
 `extension/tests/bundle.test.ts` (part of `npm test`) builds the extension into a temporary folder and compares it byte for byte with the committed `daemon/src/pleed/extension_dist/`. esbuild's output is deterministic, so any difference means an extension change was committed without `node scripts/bundle.mjs`. `daemon/tests/test_extension_cmd.py` checks that the bundle is present and not git-ignored.
 
+## Local Telemost receiver handover check
+
+With Chrome installed, run `cd tests/e2e && uv run python telemost_mix.py`. Use `--bundle <page.js>` to exercise another built revision. The check creates a fresh browser context, intercepts every page request and supplies a synthetic Telemost call page in memory. Two actual local WebRTC receivers carry generated tones. It verifies the recorded WebM after a change of audible receiver, a quiet pause, direction changes, track disabling, overlapping tones, duplicate and independent audible receivers, and Stop. It also checks the transfer of the platform speaking set and release of the audio contexts. No real meeting or daemon is used. This reproduces a receiver-selection failure on demand; it is not evidence that every real Telemost call uses both receivers in the same way.
+
 ## Live acceptance on macOS
 
 What is checked: on a real Meet call, every guest phrase lands under the right speaker, none of the owner's lines goes to someone else, attribution coverage is at least 0.95, the pipeline survives a daemon restart, a browser kill, a closed tab, a cold start with a big backlog and a laptop sleep, and the extension costs less than 5 % of one core.
